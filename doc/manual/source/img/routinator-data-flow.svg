@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 222" role="img"
+     aria-labelledby="title description">
+  <title id="title">Routinator data flow</title>
+  <desc id="description">Routinator retrieves untrusted data from public RPKI
+    repositories over the Internet, validates it and supplies routers with
+    payload data from its validated cache.</desc>
+  <style>
+    svg {
+      --ink: #231f20;
+      --line: #857974;
+      --surface: #f8f5f3;
+      --accent: #a83f0c;
+      --tint: #feecdf;
+    }
+    text { font: 16px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; }
+    .caption { fill: #808080; }
+    .label { font-weight: 600; }
+    .wire { fill: none; stroke: var(--line); stroke-width: 2; }
+    .node { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+    .cache { fill: var(--tint); stroke: var(--accent); stroke-width: 1.5; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="var(--line)"/>
+    </marker>
+    <g id="repository" class="node">
+      <path d="M-31 0v26c0 12 62 12 62 0V0"/>
+      <ellipse rx="31" ry="9"/>
+    </g>
+    <g id="router">
+      <circle class="node" r="21"/>
+      <g fill="var(--ink)">
+        <path id="inward" d="M-17 -2h7v-3l7 5-7 5V2h-7Z"/>
+        <use href="#inward" transform="rotate(180)"/>
+        <path id="outward" d="M-2 -3v-7h-3l5-7 5 7H2v7Z"/>
+        <use href="#outward" transform="rotate(180)"/>
+      </g>
+    </g>
+  </defs>
+
+  <text x="73" y="30" class="label caption">Repositories</text>
+  <path class="wire" d="M104 67h46v54m-46 56h46v-56"/>
+  <path class="wire" d="M104 121h173" marker-end="url(#arrow)"/>
+  <use href="#repository" x="73" y="55"/>
+  <use href="#repository" x="73" y="109"/>
+  <use href="#repository" x="73" y="165"/>
+  <text x="216" y="82" class="caption"><tspan x="216">Repository</tspan><tspan x="216" dy="20">data</tspan></text>
+  <text x="213" y="148" class="caption">Internet</text>
+
+  <rect class="node" x="280" y="42" width="190" height="132" rx="10"/>
+  <text x="375" y="80" class="label">Routinator</text>
+  <rect class="cache" x="297" y="98" width="156" height="46" rx="6"/>
+  <text x="375" y="127">Validated cache</text>
+
+  <path class="wire" d="M453 121h141"/>
+  <path class="wire" d="M594 72v98"/>
+  <text x="532" y="102" class="caption">Payload data</text>
+  <g class="wire" marker-end="url(#arrow)">
+    <path d="M594 72h82"/>
+    <path d="M594 121h82"/>
+    <path d="M594 170h82"/>
+  </g>
+  <text x="700" y="30" class="label caption">Routers</text>
+  <use href="#router" x="700" y="72"/>
+  <use href="#router" x="700" y="121"/>
+  <use href="#router" x="700" y="170"/>
+</svg>

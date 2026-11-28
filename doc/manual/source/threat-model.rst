@@ -19,7 +19,9 @@ established by cryptographic signatures that can only be made by resource
 holders. Signatures are validated, contents are checked according to the
 schema, and data is checked against the constraints in the certificate.
 
-.. image:: img/routinator-data-flow.png
+.. image:: img/routinator-data-flow.svg
+   :alt: Routinator retrieves untrusted repository data over the Internet,
+         validates it and serves payload data from its validated cache to routers.
 
 There are two kinds of data:
 
