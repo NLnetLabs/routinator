@@ -509,6 +509,7 @@ impl RsyncCommand {
                 let mut args = Vec::new();
                 args.push("--no-motd".into());
                 args.push("-z".into());
+                args.push("--exclude=.*".into());
                 let has_contimeout =
                    output.stdout.windows(12)
                    .any(|window| window == b"--contimeout");
