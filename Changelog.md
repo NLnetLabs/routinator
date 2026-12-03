@@ -13,8 +13,12 @@ Improvements
 
 Bug fixes
 
+* Avoid panic when joining object paths from manifest file names.
+  ([#1186], reported by UCSB PLSE.)
+
 Other changes
 
+[#1186]: https://github.com/NLnetLabs/routinator/pull/1186
 [#1188]: https://github.com/NLnetLabs/routinator/pull/1188
 
 
