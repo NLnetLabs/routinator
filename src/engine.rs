@@ -860,9 +860,15 @@ impl<'a, P: ProcessRun> PubPoint<'a, P> {
                         return Err(store::UpdateError::Abort)
                     }
                 };
-                let uri = self.cert.ca_repository().join(
+                let Ok(uri) = self.cert.ca_repository().join(
                     file.as_ref()
-                ).unwrap();
+                ) else {
+                    self.log.error(format_args!(
+                        "manifest {} contains an invalid URI.",
+                        self.cert.rpki_manifest(),    
+                    ));
+                    return Err(store::UpdateError::Abort)
+                };
 
                 let hash = ManifestHash::new(
                     item.hash().clone(), collected.content.file_hash_alg()
