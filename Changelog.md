@@ -8,9 +8,14 @@ New
 
 Improvements
 
+* Added `--exclude=.*` to the default rsync commands so dot files and
+  directories don’t get synced. ([#1188], suggested by Job Snijders)
+
 Bug fixes
 
 Other changes
+
+[#1188]: https://github.com/NLnetLabs/routinator/pull/1188
 
 
 ## 0.16.2 ‘A Quiet Street Where Old Ghosts Meet’
