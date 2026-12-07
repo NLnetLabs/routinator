@@ -29,7 +29,7 @@ Released 2026-11-23.
 Security fixes
 
 * Fixed an issue where Routinator runs out of memory and crashes if an
-  rsync server sends an excessive amount of disagnistic output. ([#1171])
+  rsync server sends an excessive amount of diagnostic output. ([#1171])
 
   This issue was assigned [CVE-2026-119068].
 * Fixed an issue where Routinator may keep some data from a rejected
