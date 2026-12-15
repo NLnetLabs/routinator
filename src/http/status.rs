@@ -1,5 +1,6 @@
 //! Handling of endpoints related to the status.
 
+use std::io;
 use chrono::{Duration, Utc};
 use clap::{crate_name, crate_version};
 use crate::metrics::{
@@ -398,67 +399,71 @@ async fn handle_api_status(
     let res = JsonBuilder::build(|target| {
         target.member_str("version",
             concat!(crate_name!(), "/", crate_version!())
-        );
-        target.member_raw("serial", serial);
-        target.member_str("now", now.format("%+"));
-        target.member_str("lastUpdateStart", start.format("%+"));
+        )?;
+        target.member_raw("serial", serial)?;
+        target.member_str("now", now.format("%+"))?;
+        target.member_str("lastUpdateStart", start.format("%+"))?;
         if let Some(done) = done {
-            target.member_str("lastUpdateDone", done.format("%+"));
+            target.member_str("lastUpdateDone", done.format("%+"))?;
         }
         else {
-            target.member_raw("lastUpdateDone", "null");
+            target.member_raw("lastUpdateDone", "null")?;
         }
         if let Some(duration) = duration {
             target.member_raw("lastUpdateDuration",
                 format_args!("{:.3}", duration.as_secs_f32())
-            );
+            )?;
         }
         else {
-            target.member_raw("lastUpdateDuration", "null");
+            target.member_raw("lastUpdateDuration", "null")?;
         }
 
-        json_payload_metrics(target, &metrics.snapshot.payload);
+        json_payload_metrics(target, &metrics.snapshot.payload)?;
 
         target.member_raw(
             "aspasLargeProviderSet",
             metrics.snapshot.large_aspas
-        );
+        )?;
 
         target.member_object("tals", |target| {
             for tal in &metrics.tals {
                 target.member_object(tal.tal.name(), |target| {
-                    json_compat_payload_metrics(target, &tal.payload);
+                    json_compat_payload_metrics(target, &tal.payload)?;
                     json_publication_metrics(
                         target, &tal.publication
-                    );
-                });
+                    )?;
+                    Ok(())
+                })?;
             }
-        });
+            Ok(())
+        })?;
 
         target.member_object("repositories", |target| {
             for repo in &metrics.repositories {
                 target.member_object(&repo.uri, |target| {
                     if repo.uri.starts_with("https://") {
-                        target.member_str("type", "RRDP");
+                        target.member_str("type", "RRDP")?;
                     }
                     else if repo.uri.starts_with("rsync://") {
-                        target.member_str("type", "rsync");
+                        target.member_str("type", "rsync")?;
                     }
                     else {
-                        target.member_str("type", "other");
+                        target.member_str("type", "other")?;
                     }
-                    json_compat_payload_metrics(target, &repo.payload);
+                    json_compat_payload_metrics(target, &repo.payload)?;
                     json_publication_metrics(
                         target, &repo.publication
-                    );
-                })
+                    )?;
+                    Ok(())
+                })?
             }
-        });
+            Ok(())
+        })?;
 
         target.member_raw(
             "vrpsAddedLocally",
             metrics.local.vrps().contributed
-        );
+        )?;
 
         target.member_object("rsync", |target| {
             for metrics in &metrics.rsync {
@@ -468,14 +473,14 @@ async fn handle_api_status(
                             Ok(status) => status.code().unwrap_or(-1),
                             Err(_) => -1
                         }
-                    );
+                    )?;
                     match metrics.duration {
                         Ok(duration) => {
                             target.member_raw("duration",
                                 format_args!("{:.3}", duration.as_secs_f32())
-                            );
+                            )?;
                         }
-                        Err(_) => target.member_raw("duration", "null")
+                        Err(_) => target.member_raw("duration", "null")?
                     }
                     if let Some(book) = &metrics.log_book {
                         target.member_array("issues", |target| {
@@ -483,17 +488,21 @@ async fn handle_api_status(
                                 target.array_object(|target| {
                                     target.member_str(
                                         "level", message.level
-                                    );
+                                    )?;
                                     target.member_str(
                                         "messages", &message.content
-                                    );
-                                })
+                                    )?;
+                                    Ok(())
+                                })?;
                             }
-                        })
+                            Ok(())
+                        })?
                     }
-                })
+                    Ok(())
+                })?;
             }
-        });
+            Ok(())
+        })?;
 
         target.member_object("rrdp", |target| {
             for metrics in &metrics.rrdp {
@@ -501,47 +510,49 @@ async fn handle_api_status(
                     target.member_raw(
                         "status",
                         metrics.status().into_i16(),
-                    );
+                    )?;
                     target.member_raw(
                         "notifyStatus",
                         metrics.notify_status.into_i16(),
-                    );
+                    )?;
                     target.member_raw(
                         "payloadStatus",
                         metrics.payload_status.map(|status| {
                             status.into_i16()
                         }).unwrap_or(0)
-                    );
+                    )?;
                     match metrics.duration {
                         Ok(duration) => {
                             target.member_raw("duration",
                                 format_args!("{:.3}", duration.as_secs_f32())
-                            );
+                            )?;
                         }
-                        Err(_) => target.member_raw("duration", "null")
+                        Err(_) => target.member_raw("duration", "null")?
                     }
                     if !metrics.status().is_not_modified() {
                         match metrics.serial {
                             Some(serial) => {
-                                target.member_raw("serial", serial);
+                                target.member_raw("serial", serial)?;
                             }
-                            None => target.member_raw("serial", "null")
+                            None => target.member_raw("serial", "null")?
                         }
                         match metrics.session {
                             Some(session) => {
-                                target.member_str("session", session);
+                                target.member_str("session", session)?;
                             }
-                            None => target.member_raw("session", "null")
+                            None => target.member_raw("session", "null")?
                         }
                         target.member_raw("delta",
                             if metrics.snapshot_reason.is_none() { "true" }
                             else { "false" }
-                        );
+                        )?;
                         if let Some(reason) = metrics.snapshot_reason {
-                            target.member_str("snapshot_reason", reason.code())
+                            target.member_str(
+                                "snapshot_reason", reason.code()
+                            )?
                         }
                         else {
-                            target.member_raw("snapshot_reason", "null");
+                            target.member_raw("snapshot_reason", "null")?;
                         }
                     }
                     if let Some(book) = &metrics.log_book {
@@ -550,190 +561,209 @@ async fn handle_api_status(
                                 target.array_object(|target| {
                                     target.member_str(
                                         "level", message.level
-                                    );
+                                    )?;
                                     target.member_str(
                                         "messages", &message.content
-                                    );
-                                })
+                                    )?;
+                                    Ok(())
+                                })?;
                             }
-                        })
+                            Ok(())
+                        })?;
                     }
-                })
+                    Ok(())
+                })?
             }
-        });
+            Ok(())
+        })?;
 
         target.member_object("pubPointIssues", |target| {
             for (uri, book) in &metrics.pub_point_logs {
                 target.member_array(uri, |target| {
                     for message in book {
                         target.array_object(|target| {
-                            target.member_str("level", message.level);
-                            target.member_str("message", &message.content);
-                        });
+                            target.member_str("level", message.level)?;
+                            target.member_str("message", &message.content)?;
+                            Ok(())
+                        })?;
                     }
-                });
+                    Ok(())
+                })?;
             }
-        });
+            Ok(())
+        })?;
 
         target.member_object("rtr", |target| {
             let rtr = rtr_metrics.global();
             target.member_raw(
                 "currentConnections",
                 rtr.current_connections()
-            );
+            )?;
             target.member_raw(
                 "bytesRead", rtr.bytes_read()
-            );
+            )?;
             target.member_raw(
                 "bytesWritten", rtr.bytes_written()
-            );
+            )?;
 
             if let Some(clients) = rtr_metrics.clients() {
                 target.member_object("clients", |target| {
-                   clients.iter().for_each(|(addr, data)| {
+                   clients.iter().try_for_each(|(addr, data)| {
                         target.member_object(addr, |target| {
                             target.member_raw(
                                 "connections", data.current_connections()
-                            );
+                            )?;
                             if let Some(serial) = data.serial() {
-                                target.member_raw("serial", serial);
+                                target.member_raw("serial", serial)?;
                             }
                             else {
-                                target.member_raw("serial", "null");
+                                target.member_raw("serial", "null")?;
                             }
                             if let Some(update) = data.updated() {
                                 target.member_str(
                                     "updated",
                                     update.format("%+")
-                                );
+                                )?;
                             }
                             else {
-                                target.member_raw("updated", "null");
+                                target.member_raw("updated", "null")?;
                             }
                             if let Some(update) = data.last_reset() {
                                 target.member_str(
                                     "lastReset",
                                     update.format("%+")
-                                );
+                                )?;
                             }
                             else {
-                                target.member_raw("lastReset", "null");
+                                target.member_raw("lastReset", "null")?;
                             }
                             target.member_raw(
                                 "resetQueries", data.reset_queries()
-                            );
+                            )?;
                             target.member_raw(
                                 "serialQueries", data.serial_queries()
-                            );
+                            )?;
                             target.member_raw(
                                 "read", data.bytes_read()
-                            );
+                            )?;
                             target.member_raw(
                                 "written", data.bytes_written()
-                            );
-                        })
-                    }
-                )});
+                            )?;
+                            Ok(())
+                        })?;
+                        Ok(())
+                    })
+                })?;
             }
-        });
+
+            Ok(())
+        })?;
 
         target.member_object("http", |target| {
             target.member_raw(
                 "totalConnections", server_metrics.conn_open()
-            );
+            )?;
             target.member_raw(
                 "currentConnections",
                 server_metrics.conn_open()
                 - server_metrics.conn_close()
-            );
+            )?;
             target.member_raw(
                 "requests", server_metrics.requests()
-            );
+            )?;
             target.member_raw(
                 "bytesRead", server_metrics.bytes_read()
-            );
+            )?;
             target.member_raw(
                 "bytesWritten", server_metrics.bytes_written()
-            );
-        });
+            )?;
+            Ok(())
+        })?;
+
+        Ok(())
     });
    
     ResponseBuilder::ok().content_type(ContentType::JSON).body(res)
 }
 
-fn json_publication_metrics(
-    target: &mut JsonBuilder, metrics: &PublicationMetrics
-) {
-    target.member_raw("validPublicationPoints", metrics.valid_points);
-    target.member_raw("rejectedPublicationPoints", metrics.rejected_points);
-    target.member_raw("validManifests", metrics.valid_manifests);
-    target.member_raw("invalidManifests", metrics.invalid_manifests);
-    target.member_raw("prematureManifests", metrics.premature_manifests);
-    target.member_raw("staleManifests", metrics.stale_manifests);
-    target.member_raw("missingManifests", metrics.missing_manifests);
-    target.member_raw("validCRLs", metrics.valid_crls);
-    target.member_raw("invalidCRLs", metrics.invalid_crls);
-    target.member_raw("staleCRLs", metrics.stale_crls);
-    target.member_raw("strayCRLs", metrics.stray_crls);
-    target.member_raw("validCACerts", metrics.valid_ca_certs);
+fn json_publication_metrics<W: io::Write>(
+    target: &mut JsonBuilder<W>, metrics: &PublicationMetrics
+) -> Result<(), io::Error> {
+    target.member_raw("validPublicationPoints", metrics.valid_points)?;
+    target.member_raw("rejectedPublicationPoints", metrics.rejected_points)?;
+    target.member_raw("validManifests", metrics.valid_manifests)?;
+    target.member_raw("invalidManifests", metrics.invalid_manifests)?;
+    target.member_raw("prematureManifests", metrics.premature_manifests)?;
+    target.member_raw("staleManifests", metrics.stale_manifests)?;
+    target.member_raw("missingManifests", metrics.missing_manifests)?;
+    target.member_raw("validCRLs", metrics.valid_crls)?;
+    target.member_raw("invalidCRLs", metrics.invalid_crls)?;
+    target.member_raw("staleCRLs", metrics.stale_crls)?;
+    target.member_raw("strayCRLs", metrics.stray_crls)?;
+    target.member_raw("validCACerts", metrics.valid_ca_certs)?;
 
     // XXX This is deprecated and should probably be removed at some point.
-    target.member_raw("validEECerts", metrics.valid_router_certs);
+    target.member_raw("validEECerts", metrics.valid_router_certs)?;
 
-    target.member_raw("validRouterCerts", metrics.valid_router_certs);
-    target.member_raw("invalidCerts", metrics.invalid_certs);
-    target.member_raw("validROAs", metrics.valid_roas);
-    target.member_raw("invalidROAs", metrics.invalid_roas);
-    target.member_raw("validGBRs", metrics.valid_gbrs);
-    target.member_raw("invalidASPAs", metrics.invalid_aspas);
-    target.member_raw("validASPAs", metrics.valid_aspas);
-    target.member_raw("invalidGBRs", metrics.invalid_gbrs);
-    target.member_raw("otherObjects", metrics.others);
+    target.member_raw("validRouterCerts", metrics.valid_router_certs)?;
+    target.member_raw("invalidCerts", metrics.invalid_certs)?;
+    target.member_raw("validROAs", metrics.valid_roas)?;
+    target.member_raw("invalidROAs", metrics.invalid_roas)?;
+    target.member_raw("validGBRs", metrics.valid_gbrs)?;
+    target.member_raw("invalidASPAs", metrics.invalid_aspas)?;
+    target.member_raw("validASPAs", metrics.valid_aspas)?;
+    target.member_raw("invalidGBRs", metrics.invalid_gbrs)?;
+    target.member_raw("otherObjects", metrics.others)?;
+
+    Ok(())
 }
 
-fn json_compat_payload_metrics(
-    target: &mut JsonBuilder, payload: &PayloadMetrics
-) {
-    target.member_raw("vrpsTotal", payload.vrps().valid);
-    target.member_raw("vrpsUnsafe", payload.vrps().marked_unsafe);
-    target.member_raw("vrpsLocallyFiltered", payload.vrps().locally_filtered);
-    target.member_raw("vrpsDuplicate", payload.vrps().duplicate);
-    target.member_raw("vrpsFinal", payload.vrps().contributed);
-    json_payload_metrics(target, payload)
+fn json_compat_payload_metrics<W: io::Write>(
+    target: &mut JsonBuilder<W>, payload: &PayloadMetrics
+) -> Result<(), io::Error>  {
+    target.member_raw("vrpsTotal", payload.vrps().valid)?;
+    target.member_raw("vrpsUnsafe", payload.vrps().marked_unsafe)?;
+    target.member_raw("vrpsLocallyFiltered", payload.vrps().locally_filtered)?;
+    target.member_raw("vrpsDuplicate", payload.vrps().duplicate)?;
+    target.member_raw("vrpsFinal", payload.vrps().contributed)?;
+    json_payload_metrics(target, payload)?;
+    
+    Ok(())
 }
 
-fn json_payload_metrics(
-    target: &mut JsonBuilder, payload: &PayloadMetrics
-) {
+fn json_payload_metrics<W: io::Write>(
+    target: &mut JsonBuilder<W>, payload: &PayloadMetrics
+) -> Result<(), io::Error>  {
     target.member_object("payload", |target| {
         target.member_object("routeOriginsIPv4", |target| {
             json_vrps_metrics(target, &payload.v4_origins, true)
-        });
+        })?;
         target.member_object("routeOriginsIPv6", |target| {
             json_vrps_metrics(target, &payload.v6_origins, true)
-        });
+        })?;
         target.member_object("routerKeys", |target| {
             json_vrps_metrics(target, &payload.router_keys, false)
-        });
+        })?;
         target.member_object("aspas", |target| {
             json_vrps_metrics(target, &payload.aspas, false)
-        });
-    });
+        })?;
+        Ok(())
+    })
 }
 
-
-fn json_vrps_metrics(
-    target: &mut JsonBuilder,
+fn json_vrps_metrics<W: io::Write>(
+    target: &mut JsonBuilder<W>,
     vrps: &VrpMetrics,
     include_unsafe: bool,
-) {
-    target.member_raw("total", vrps.valid);
+) -> Result<(), io::Error>  {
+    target.member_raw("total", vrps.valid)?;
     if include_unsafe {
-        target.member_raw("unsafe", vrps.marked_unsafe);
+        target.member_raw("unsafe", vrps.marked_unsafe)?;
     }
-    target.member_raw("locallyFiltered", vrps.locally_filtered);
-    target.member_raw("duplicate", vrps.duplicate);
-    target.member_raw("final", vrps.contributed);
+    target.member_raw("locallyFiltered", vrps.locally_filtered)?;
+    target.member_raw("duplicate", vrps.duplicate)?;
+    target.member_raw("final", vrps.contributed)?;
+    Ok(())
 }
 
 

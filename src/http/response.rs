@@ -92,7 +92,7 @@ impl Response {
                 ContentType::JSON
             ).body(
                 JsonBuilder::build(|json| {
-                    json.member_str("error", message);
+                    json.member_str("error", message)
                 })
             )
         }

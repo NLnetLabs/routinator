@@ -122,8 +122,9 @@ pub async fn handle_notify_get_or_head(
         Ok(
             ResponseBuilder::ok().content_type(ContentType::JSON).body(
                 JsonBuilder::build(|json| {
-                    json.member_raw("session", session);
-                    json.member_raw("serial", serial);
+                    json.member_raw("session", session)?;
+                    json.member_raw("serial", serial)?;
+                    Ok(())
                 })
             )
         )
