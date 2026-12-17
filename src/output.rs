@@ -2,8 +2,9 @@
 
 #![allow(unused)] // XXX TODO
 
-use std::{error, fmt, io, mem};
+use std::{error, fmt, fs, io, mem};
 use std::future::Future;
+use std::io::Write;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use crate::payload::{
 use crate::metrics::Metrics;
 use crate::utils::date::format_iso_date;
 use crate::utils::json::json_str;
+use crate::utils::stream::{WriteBuffer, write_buffered};
 
 
 //------------ OutputFormat --------------------------------------------------
@@ -419,23 +421,9 @@ impl Output {
         format: OutputFormat,
         target: &mut W,
     ) -> Result<(), io::Error> {
-        let mut fut = self._write(&snapshot, &metrics, format, target);
-        let fut = unsafe { Pin::new_unchecked(&mut fut) };
-        match fut.poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Pending => panic!("incomplete write"),
-            Poll::Ready(res) => res,
-        }
-    }
-
-    pub async fn write_frames(
-        self,
-        snapshot: Arc<PayloadSnapshot>,
-        metrics: Arc<Metrics>,
-        format: OutputFormat,
-        mut target: FrameWriter,
-    ) -> Result<(), io::Error> {
-        self._write(&snapshot, &metrics, format, &mut target).await?;
-        target.finalize().await
+        write_buffered(target, |target| {
+            self.write_buffered(snapshot, metrics, format, target)
+        })
     }
 
     fn include_origin(&self, origin: RouteOrigin) -> bool {
@@ -480,14 +468,18 @@ impl Output {
 
 
 impl Output {
-    async fn _write(
+    pub async fn write_buffered(
         self,
-        snapshot: &PayloadSnapshot,
-        metrics: &Metrics,
+        snapshot: Arc<PayloadSnapshot>,
+        metrics: Arc<Metrics>,
         format: OutputFormat,
-        target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        mut target: WriteBuffer,
+    ) {
         use self::OutputFormat::*;
+
+        let snapshot = &snapshot;
+        let metrics = &metrics;
+        let target = &mut target;
 
         match format {
             Csv => self.csv(snapshot, target).await,
@@ -504,14 +496,14 @@ impl Output {
             Bird2 => self.bird2(snapshot, target).await,
             Rpsl => self.rpsl(snapshot, target).await,
             Summary => self.summary(metrics, target),
-            None => Ok(()),
+            None => { }
         }
     }
 
     async fn csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
-        writeln!(target, "ASN,IP Prefix,Max Length,Trust Anchor")?;
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
+        writeln!(target, "ASN,IP Prefix,Max Length,Trust Anchor");
         if self.route_origins {
             for (origin, info) in self.origins(snapshot) {
                 writeln!(target, "{},{}/{},{},{}",
@@ -519,19 +511,18 @@ impl Output {
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
                     info.tal_name().unwrap_or("N/A"),
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn compat_csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         writeln!(
             target, "\"ASN\",\"IP Prefix\",\"Max Length\",\"Trust Anchor\""
-        )?;
+        );
         if self.route_origins {
             for (origin, info) in self.origins(snapshot) {
                 writeln!(target, "\"{}\",\"{}/{}\",\"{}\",\"{}\"",
@@ -539,16 +530,15 @@ impl Output {
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
                     info.tal_name().unwrap_or("N/A"),
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn extended_csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         const TIME_ITEMS: &[Item<'static>] = &[
             Item::Numeric(Numeric::Year, Pad::Zero),
             Item::Literal("-"),
@@ -565,7 +555,7 @@ impl Output {
 
         writeln!(target,
             "URI,ASN,IP Prefix,Max Length,Not Before,Not After"
-        )?;
+        );
         if self.route_origins {
             for (origin, info) in self.origins(snapshot) {
                 write!(target, "{},{},{}/{},{},",
@@ -573,7 +563,7 @@ impl Output {
                     origin.asn,
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
-                )?;
+                );
                 match info.validity() {
                     Some(validity) => {
                         writeln!(target, "{},{}",
@@ -583,20 +573,19 @@ impl Output {
                             validity.not_after().format_with_items(
                                 TIME_ITEMS.iter().cloned()
                             )
-                        )?
+                        )
                     }
-                    None => writeln!(target, "N/A,N/A")?,
+                    None => writeln!(target, "N/A,N/A"),
                 }
-                target.flush().await?;
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn json(
         self, snapshot: &PayloadSnapshot, metrics: &Metrics,
-        mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        mut target: &mut WriteBuffer,
+    ) {
         // Header
         write!(target,
             "{{\
@@ -606,7 +595,7 @@ impl Output {
             \n  }}",
             metrics.time.timestamp(),
             format_iso_date(metrics.time)
-        )?;
+        );
 
         // Origins
         if self.route_origins {
@@ -617,10 +606,10 @@ impl Output {
                     writeln!(target,
                         ",\
                         \n  \"roas\": ["
-                    )?;    
+                    );    
                 }
                 else {
-                    writeln!(target, ",")?
+                    writeln!(target, ",")
                 }
 
                 write!(target,
@@ -630,11 +619,11 @@ impl Output {
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
                     info.tal_name().unwrap_or("N/A"),
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
@@ -648,10 +637,10 @@ impl Output {
                     writeln!(target,
                         ",\
                         \n  \"routerKeys\": ["
-                    )?;    
+                    );    
                 }
                 else {
-                    writeln!(target, ",")?
+                    writeln!(target, ",")
                 }
 
                 write!(target,
@@ -661,11 +650,11 @@ impl Output {
                     key.key_identifier,
                     key.key_info,
                     info.tal_name().unwrap_or("N/A"),
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
@@ -678,46 +667,46 @@ impl Output {
                     writeln!(target,
                         ",\
                         \n  \"aspas\": ["
-                    )?;    
+                    );    
                 }
                 else {
-                    writeln!(target, ",")?
+                    writeln!(target, ",")
                 }
 
                 write!(target,
                     "    {{ \"customer\": \"{}\", \"providers\": [",
                     aspa.customer
-                )?;
+                );
 
                 let mut first_provider = true;
                 for item in aspa.providers.iter() {
                     if first_provider {
-                        write!(target, "\"{item}\"")?;
+                        write!(target, "\"{item}\"");
                         first_provider = false;
                     }
                     else {
-                        write!(target, ", \"{item}\"")?;
+                        write!(target, ", \"{item}\"");
                     }
                 }
 
                 write!(
                     target,
                     "], \"ta\": \"{}\" }}", info.tal_name().unwrap_or("N/A")
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
-        writeln!(target, "\n}}")
+        writeln!(target, "\n}}");
     }
 
     async fn extended_json(
         self, snapshot: &PayloadSnapshot, metrics: &Metrics,
-        mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        mut target: &mut WriteBuffer,
+    ) {
         // Header
         write!(target,
             "{{\
@@ -727,7 +716,7 @@ impl Output {
             \n  }}",
             metrics.time.timestamp(),
             format_iso_date(metrics.time)
-        )?;
+        );
 
         // Route origins
         if self.route_origins {
@@ -738,10 +727,10 @@ impl Output {
                     writeln!(target,
                         ",\
                         \n  \"roas\": ["
-                    )?;    
+                    );    
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 write!(target,
@@ -750,13 +739,13 @@ impl Output {
                     origin.asn,
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
-                )?;
-                Self::extended_json_payload_info(info, "roa", target)?;
-                write!(target, "] }}")?;
-                target.flush().await?;
+                );
+                Self::extended_json_payload_info(info, "roa", target);
+                write!(target, "] }}");
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
@@ -766,10 +755,10 @@ impl Output {
             for (key, info) in self.router_keys(snapshot) {
                 if first {
                     first = false;
-                    writeln!(target, ",\n  \"routerKeys\": [")?;
+                    writeln!(target, ",\n  \"routerKeys\": [");
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 write!(target,
@@ -778,13 +767,13 @@ impl Output {
                     key.asn,
                     key.key_identifier,
                     key.key_info,
-                )?;
-                Self::extended_json_payload_info(info, "cer", target)?;
-                write!(target, "] }}")?;
-                target.flush().await?;
+                );
+                Self::extended_json_payload_info(info, "cer", target);
+                write!(target, "] }}");
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
@@ -794,35 +783,35 @@ impl Output {
             for (aspa, info) in self.aspas(snapshot) {
                 if first {
                     first = false;
-                    writeln!(target, ",\n  \"aspas\": [")?;
+                    writeln!(target, ",\n  \"aspas\": [");
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 write!(target,
                     "    {{ \"customer\": \"{}\", \"providers\": [",
                     aspa.customer
-                )?;
+                );
 
                 let mut first_provider = true;
                 for item in aspa.providers.iter() {
                     if first_provider {
-                        write!(target, "\"{item}\"")?;
+                        write!(target, "\"{item}\"");
                         first_provider = false;
                     }
                     else {
-                        write!(target, ", \"{item}\"")?;
+                        write!(target, ", \"{item}\"");
                     }
                 }
 
-                write!(target, "], \"source\": [")?;
-                Self::extended_json_payload_info(info, "aspa", target)?;
-                write!(target, "] }}")?;
-                target.flush().await?;
+                write!(target, "], \"source\": [");
+                Self::extended_json_payload_info(info, "aspa", target);
+                write!(target, "] }}");
+                target.flush_buf().await;
             }
             if !first {
-                write!(target, "\n  ]")?;
+                write!(target, "\n  ]");
             }
         }
 
@@ -830,23 +819,23 @@ impl Output {
     }
 
     fn extended_json_payload_info(
-        info: &PayloadInfo, rpki_type: &str, target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        info: &PayloadInfo, rpki_type: &str, target: &mut WriteBuffer,
+    ) {
         let mut first = true;
         for item in info {
             if let Some(roa) = item.publish_info() {
                 if !first {
-                    write!(target, ", ")?;
+                    write!(target, ", ");
                 }
                 else {
                     first = false;
                 }
                 write!(target,
                     " {{ \"type\": \"{rpki_type}\", \"uri\": ",
-                )?;
+                );
                 match roa.uri.as_ref() {
-                    Some(uri) => write!(target, "\"{uri}\"")?,
-                    None => write!(target, "null")?
+                    Some(uri) => write!(target, "\"{uri}\""),
+                    None => write!(target, "null")
                 }
 
                 write!(target,
@@ -863,36 +852,35 @@ impl Output {
                     format_iso_date(roa.chain_validity.not_before().into()),
                     format_iso_date(roa.chain_validity.not_after().into()),
                     format_iso_date(roa.point_stale.into()),
-                )?;
+                );
             }
             if let Some(exc) = item.exception_info() {
                 if !first {
-                    write!(target, ", ")?;
+                    write!(target, ", ");
                 }
                 else {
                     first = false;
                 }
-                write!(target, " {{ \"type\": \"exception\", \"path\": ")?;
+                write!(target, " {{ \"type\": \"exception\", \"path\": ");
                 match exc.path.as_ref() {
                     Some(path) => {
-                        write!(target, "\"{}\"", json_str(path.display()))?
+                        write!(target, "\"{}\"", json_str(path.display()))
                     }
-                    None => write!(target, "null")?,
+                    None => write!(target, "null"),
                 }
                 if let Some(comment) = exc.comment.as_ref() {
                     write!(
                         target, ", \"comment\": \"{}\"", json_str(comment)
-                    )?
+                    )
                 }
-                write!(target, " }}")?;
+                write!(target, " }}");
             }
         }
-        Ok(())
     }
 
     async fn slurm(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         writeln!(target,
             "{{\
             \n  \"slurmVersion\": 1,\
@@ -901,10 +889,10 @@ impl Output {
             \n    \"bgpsecFilters\": [ ]\
             \n  }},\
             \n  \"locallyAddedAssertions\": {{"
-        )?;
+        );
 
-        self.slurm_base(snapshot, target).await?;
-        writeln!(target, "\n    ]")?;
+        self.slurm_base(snapshot, target).await;
+        writeln!(target, "\n    ]");
 
         writeln!(target,
            "  }}\
@@ -913,9 +901,9 @@ impl Output {
     }
 
     async fn slurm_base(
-        &self, snapshot: &PayloadSnapshot, target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
-        writeln!(target, "    \"prefixAssertions\": [")?;
+        &self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
+    ) {
+        writeln!(target, "    \"prefixAssertions\": [");
         if self.route_origins {
             let mut first = true;
             for (origin, info) in self.origins(snapshot) {
@@ -923,7 +911,7 @@ impl Output {
                     first = false;
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 writeln!(target,
@@ -932,25 +920,25 @@ impl Output {
                     \n        \"prefix\": \"{}/{}\",",
                     origin.asn.into_u32(),
                     origin.prefix.addr(), origin.prefix.prefix_len()
-                )?;
+                );
                 if let Some(max_len) = origin.prefix.max_len() {
                     writeln!(
                         target, "        \"maxPrefixLength\": {max_len},"
-                    )?;
+                    );
                 }
                 write!(target,
                     "        \"comment\": \"{}\"\
                     \n      }}",
                     info.tal_name().unwrap_or("N/A")
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
         writeln!(target,
             "\n    ],"
-        )?;
+        );
 
-        writeln!(target, "    \"bgpsecAssertions\": [")?;
+        writeln!(target, "    \"bgpsecAssertions\": [");
         if self.router_keys {
             let mut first = true;
             for (key, info) in self.router_keys(snapshot) {
@@ -958,7 +946,7 @@ impl Output {
                     first = false;
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 write!(target,
@@ -972,16 +960,15 @@ impl Output {
                     base64::Slurm.display(key.key_identifier.as_slice()),
                     base64::Slurm.display(key.key_info.as_slice()),
                     info.tal_name().unwrap_or("N/A")
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn slurm2(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         writeln!(target,
             "{{\
             \n  \"slurmVersion\": 2,\
@@ -991,12 +978,12 @@ impl Output {
             \n    \"aspaFilters\": [ ]\
             \n  }},\
             \n  \"locallyAddedAssertions\": {{"
-        )?;
+        );
 
-        self.slurm_base(snapshot, target).await?;
-        writeln!(target, "\n    ],")?;
+        self.slurm_base(snapshot, target).await;
+        writeln!(target, "\n    ],");
 
-        writeln!(target, "    \"aspaAssertions\": [")?;
+        writeln!(target, "    \"aspaAssertions\": [");
         if self.aspas {
             let mut first = true;
             for (aspa, info) in self.aspas(snapshot) {
@@ -1004,33 +991,33 @@ impl Output {
                     first = false;
                 }
                 else {
-                    writeln!(target, ",")?;
+                    writeln!(target, ",");
                 }
 
                 write!(target,
                     "      {{ \
                     \n        \"customerAsn\": {}, \
                     \n        \"providerAsns\": [", aspa.customer.into_u32()
-                )?;
+                );
 
                 let mut first_provider = true;
                 for item in aspa.providers.iter() {
                     if first_provider {
-                        write!(target, "\n          {}", item.into_u32())?;
+                        write!(target, "\n          {}", item.into_u32());
                         first_provider = false;
                     }
                     else {
-                        write!(target, ", \n          {}", item.into_u32())?;
+                        write!(target, ", \n          {}", item.into_u32());
                     }
                 }
                 write!(target,
                     "\n        ],\
                     \n        \"comment\": \"{}\"\
-                    \n      }}", info.tal_name().unwrap_or("N/A"))?;
-                target.flush().await?;
+                    \n      }}", info.tal_name().unwrap_or("N/A"));
+                target.flush_buf().await;
             }
         }
-        writeln!(target, "\n    ]")?;
+        writeln!(target, "\n    ]");
 
         writeln!(target,
            "  }}\
@@ -1039,61 +1026,59 @@ impl Output {
     }
 
     async fn openbgpd(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
-        writeln!(target, "roa-set {{")?;
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
+        writeln!(target, "roa-set {{");
         if self.route_origins {
             for (origin, _) in self.origins(snapshot) {
                 write!(
                     target, "    {}/{}",
                     origin.prefix.addr(), origin.prefix.prefix_len(),
-                )?;
+                );
                 let max_len = origin.prefix.resolved_max_len();
                 if origin.prefix.prefix_len() < max_len {
-                    write!(target, " maxlen {max_len}")?;
+                    write!(target, " maxlen {max_len}");
                 }
-                writeln!(target, " source-as {}", u32::from(origin.asn))?;
-                target.flush().await?;
+                writeln!(target, " source-as {}", u32::from(origin.asn));
+                target.flush_buf().await;
             }
         }
         writeln!(target, "}}")
     }
 
     async fn bird1(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         if self.route_origins {
             for (origin, _) in self.origins(snapshot) {
                 writeln!(target, "roa {}/{} max {} as {};",
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
                     u32::from(origin.asn)
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn bird2(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         if self.route_origins {
             for (origin, _) in self.origins(snapshot) {
                 writeln!(target, "route {}/{} max {} as {};",
                     origin.prefix.addr(), origin.prefix.prefix_len(),
                     origin.prefix.resolved_max_len(),
                     u32::from(origin.asn)
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     async fn rpsl(
-        self, snapshot: &PayloadSnapshot, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    ) {
         const TIME_ITEMS: &[Item<'static>] = &[
             Item::Numeric(Numeric::Year, Pad::Zero),
             Item::Literal("-"),
@@ -1125,120 +1110,21 @@ impl Output {
                     info.tal_name().map(|name| {
                         name.to_uppercase()
                     }).unwrap_or_else(|| "N/A".into())
-                )?;
-                target.flush().await?;
+                );
+                target.flush_buf().await;
             }
         }
-        Ok(())
     }
 
     fn summary(
-        self, metrics: &Metrics, mut target: &mut impl WriteOutput,
-    ) -> Result<(), io::Error> {
+        self, metrics: &Metrics, mut target: &mut WriteBuffer,
+    ) {
         metrics.produce_summary(move |args| {
-            writeln!(&mut target, "{args}")
-        })
+            writeln!(&mut target, "{args}");
+            Ok(())
+        });
     }
 
-}
-
-
-//------------ WriteOutput ---------------------------------------------------
-
-/// A trait for writing output data.
-///
-/// This provides `write_fmt` so it can be used with `write!` and friends
-/// plus two async methods for flushing output.
-///
-/// The latter two are used for writing large data frame by frame. Call
-/// `flush` every regularly (e.g., at the end of an iteration). When done,
-/// call `finalize`. Note that if you don’t, the last frame will be lost.
-///
-/// The trait is implemented for anything that is `io::Write`, in which case
-/// the two async methods just return immediately.
-pub(crate) trait WriteOutput {
-    /// Writes the provided arguments to the output.
-    fn write_fmt(
-        &mut self, args: fmt::Arguments<'_>
-    ) -> Result<(), io::Error>;
-
-    /// Flushes the output if necessary.
-    async fn flush(&mut self) -> Result<(), io::Error>;
-
-    /// Flushes the output no matter what.
-    async fn finalize(&mut self) -> Result<(), io::Error>;
-}
-
-impl<W: io::Write> WriteOutput for W {
-    fn write_fmt(
-        &mut self, args: fmt::Arguments<'_>
-    ) -> Result<(), io::Error> {
-        io::Write::write_fmt(self, args)
-    }
-
-    async fn flush(&mut self) -> Result<(), io::Error> {
-        Ok(())
-    }
-
-    async fn finalize(&mut self) -> Result<(), io::Error> {
-        Ok(())
-    }
-}
-
-
-//------------ FrameWriter ---------------------------------------------------
-
-/// A writer that sends a frame out whenever it reaches a certain size.
-pub struct FrameWriter {
-    /// The frame we are currently writing to.
-    frame: Vec<u8>,
-
-    /// The maximum size of each frame.
-    ///
-    /// Whenever the frame reaches this size, it is being send off.
-    frame_size: usize,
-
-    /// The destination of a completed frame.
-    tx: mpsc::Sender<Vec<u8>>
-}
-
-impl FrameWriter {
-    /// Creates a new frame writer.
-    pub fn new() -> (Self, mpsc::Receiver<Vec<u8>>) {
-        let (tx, rx) = mpsc::channel(1);
-        (
-            Self {
-                frame: Vec::new(),
-                frame_size: 0xFFFF,
-                tx
-            },
-            rx
-        )
-    }
-}
-
-impl WriteOutput for FrameWriter {
-    fn write_fmt(
-        &mut self, args: fmt::Arguments<'_>
-    ) -> Result<(), io::Error> {
-        io::Write::write_fmt(&mut self.frame, args)
-    }
-
-    async fn flush(&mut self) -> Result<(), io::Error> {
-        if self.frame.len() > self.frame_size {
-            let frame = mem::take(&mut self.frame);
-            self.tx.send(frame).await.map_err(|_| {
-                io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe")
-            })?;
-        }
-        Ok(())
-    }
-
-    async fn finalize(&mut self) -> Result<(), io::Error> {
-        self.tx.send(mem::take(&mut self.frame)).await.map_err(|_| {
-            io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe")
-        })
-    }
 }
 
 
@@ -1365,19 +1251,10 @@ mod test {
                     output.no_aspas();
                 }
 
-                let buf = Runtime::new().unwrap().block_on(async move {
-                    let mut buf = Vec::new();
-                    let (writer, mut rx) = FrameWriter::new();
-                    tokio::spawn(async move {
-                        output.write_frames(
-                            snapshot, metrics, output_format, writer
-                        ).await.unwrap();
-                    });
-                    while let Some(frame) = rx.recv().await {
-                        buf.extend_from_slice(&frame);
-                    }
-                    buf
-                });
+                let mut buf = Vec::new();
+                output.write(
+                    snapshot, metrics, output_format, &mut buf
+                ).unwrap();
 
                 let string = String::from_utf8(buf).unwrap();
 

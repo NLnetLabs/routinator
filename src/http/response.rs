@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::convert::Infallible;
+use std::future::Future;
 use chrono::{DateTime, Utc};
 use futures::stream::StreamExt;
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
@@ -9,10 +10,9 @@ use http_body_util::combinators::BoxBody;
 use hyper::body::{Body, Bytes, Frame};
 use hyper::StatusCode;
 use hyper::http::response::Builder;
-use tokio_stream::wrappers::ReceiverStream;
-use crate::output::FrameWriter;
 use crate::utils::date::{parse_http_date, format_http_date};
 use crate::utils::json::JsonBuilder;
+use crate::utils::stream::{WriteBuffer, stream_buffered};
 use super::request::Request;
 
 
@@ -242,16 +242,18 @@ impl ResponseBuilder {
         self.finalize(Empty::new())
     }
 
-    pub fn stream_frames(self) -> (FrameWriter, Response) {
-        let (writer, rx) = FrameWriter::new();
-        let resp = self.finalize(
+    pub fn stream_buffered<F, Fut>(self, op: F) -> Response
+    where
+        F: FnOnce(WriteBuffer) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + Sync + 'static
+    {
+        self.finalize(
             StreamBody::new(
-                ReceiverStream::new(rx).map(|item| {
+                stream_buffered(op).map(|item| {
                     Ok(Frame::data(item.into()))
                 })
             )
-        );
-        (writer, resp)
+        )
     }
 }
 

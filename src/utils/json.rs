@@ -1,178 +1,150 @@
 //! Building JSON on the fly.
 
-use std::{io, fmt};
+use std::fmt;
+use crate::utils::stream::{WriteBuffer, write_buffered};
 
 
-//------------ JsonBuilder<W> ---------------------------------------------------
+//------------ JsonBuilder ---------------------------------------------------
 
 /// A helper type for building a JSON-encoded string on the fly.
 ///
 /// Note that the builder only supports strings without control characters.
-pub struct JsonBuilder<'a, W> {
-    target: &'a mut W,
+pub struct JsonBuilder<'a> {
+    target: &'a mut WriteBuffer,
     indent: usize,
     empty: bool,
 }
 
-impl<'a, W> JsonBuilder<'a, W> {
-    pub fn new(target: &'a mut W) -> Self {
-        JsonBuilder {
-            target,
-            indent: 0,
-            empty: true,
-        }
-    }
-}
-
-impl JsonBuilder<'static, Vec<u8>> {
-    pub fn build<F>(op: F) -> Vec<u8>
-    where F: FnOnce(&mut JsonBuilder<Vec<u8>>) -> Result<(), io::Error> {
+impl JsonBuilder<'static> {
+    pub fn build<F: FnOnce(&mut JsonBuilder)>(
+        op: F
+    ) -> Vec<u8> {
         let mut target = Vec::new();
-        let mut builder = JsonBuilder::new(&mut target);
-        builder.array_object(op).unwrap();
+        write_buffered(&mut target, |target| {
+            JsonBuilder {
+                target: &mut target, indent: 0, empty: true
+            }.array_object(op);
+        });
         target
     }
 }
 
-impl<'a, W: io::Write> JsonBuilder<'a, W> {
-    pub fn member_object<F>(
+impl JsonBuilder<'_> {
+    pub fn member_object<F: FnOnce(&mut JsonBuilder)>(
         &mut self, key: impl fmt::Display, op: F
-    ) -> Result<(), io::Error>
-    where F: FnOnce(&mut JsonBuilder<W>) -> Result<(), io::Error> {
-        self.append_key(key)?;
-        self.push_str("{\n")?;
-        op(&mut JsonBuilder {
-            target: &mut self.target,
-            indent: self.indent + 1,
-            empty: true
-        })?;
-        self.push_str("\n")?;
-        self.append_indent()?;
-        self.push_str("}")?;
-        Ok(())
-    }
-
-    pub fn member_array<F>(
-        &mut self, key: impl fmt::Display, op: F
-    ) -> Result<(), io::Error>
-    where F: FnOnce(&mut JsonBuilder<W>) -> Result<(), io::Error> {
-        self.append_key(key)?;
-        self.push_str("[\n")?;
+    ) {
+        self.append_key(key);
+        self.target.write_str("{\n");
         op(&mut JsonBuilder {
             target: self.target,
             indent: self.indent + 1,
             empty: true
-        })?;
-        self.push_str("\n")?;
-        self.append_indent()?;
-        self.push_str("]")?;
-        Ok(())
+        });
+        self.target.push('\n');
+        self.append_indent();
+        self.target.push('}');
+    }
+
+    pub fn member_array<F: FnOnce(&mut JsonBuilder)>(
+        &mut self, key: impl fmt::Display, op: F
+    ) {
+        self.append_key(key);
+        self.target.write_str("[\n");
+        op(&mut JsonBuilder {
+            target: self.target,
+            indent: self.indent + 1,
+            empty: true
+        });
+        self.target.push('\n');
+        self.append_indent();
+        self.target.push(']');
     }
 
     pub fn member_str(
         &mut self, key: impl fmt::Display, value: impl fmt::Display
-    ) -> Result<(), io::Error> {
-        self.append_key(key)?;
-        self.push_str("\"")?;
-        write!(self.target, "{}", json_str(value))?;
-        self.push_str("\"")?;
-        Ok(())
+    ) {
+        self.append_key(key);
+        self.target.push('"');
+        write!(self.target, "{}", json_str(value));
+        self.target.push('"');
     }
 
     pub fn member_raw(
         &mut self, key: impl fmt::Display, value: impl fmt::Display
-    ) -> Result<(), io::Error> {
-        self.append_key(key)?;
-        write!(self.target, "{}", json_str(value))
+    ) {
+        self.append_key(key);
+        write!(self.target, "{}", json_str(value));
     }
 
-    pub fn array_object<F>(&mut self, op: F) -> Result<(), io::Error>
-    where F: FnOnce(&mut JsonBuilder<W>) -> Result<(), io::Error> {
-        self.append_array_head()?;
-        self.append_indent()?;
-        self.push_str("{\n")?;
+    pub fn array_object<F: FnOnce(&mut JsonBuilder)>(&mut self, op: F) {
+        self.append_array_head();
+        self.append_indent();
+        self.target.write_str("{\n");
         op(&mut JsonBuilder {
             target: self.target,
             indent: self.indent + 1,
             empty: true
-        })?;
-        self.push_str("\n")?;
-        self.append_indent()?;
-        self.push_str("}")?;
-        Ok(())
+        });
+        self.target.push('\n');
+        self.append_indent();
+        self.target.push('}');
     }
 
-    pub fn array_array<F>(&mut self, op: F) -> Result<(), io::Error>
-    where F: FnOnce(&mut JsonBuilder<W>) -> Result<(), io::Error> {
-        self.append_array_head()?;
-        self.append_indent()?;
-        self.push_str("[\n")?;
+    pub fn array_array<F: FnOnce(&mut JsonBuilder)>(&mut self, op: F) {
+        self.append_array_head();
+        self.append_indent();
+        self.target.write_str("[\n");
         op(&mut JsonBuilder {
             target: self.target,
             indent: self.indent + 1,
             empty: true
-        })?;
-        self.push_str("\n")?;
-        self.append_indent()?;
-        self.push_str("]")?;
-        Ok(())
+        });
+        self.target.push('\n');
+        self.append_indent();
+        self.target.push(']');
     }
 
-    pub fn array_str(
-        &mut self, value: impl fmt::Display
-    ) -> Result<(), io::Error>{
-        self.append_array_head()?;
-        self.append_indent()?;
-        self.push_str("\"")?;
-        write!(self.target, "{}", json_str(value))?;
-        self.push_str("\"")?;
-        Ok(())
+    pub fn array_str(&mut self, value: impl fmt::Display) {
+        self.append_array_head();
+        self.append_indent();
+        self.target.push('"');
+        write!(self.target, "{}", json_str(value));
+        self.target.push('"');
     }
 
-    pub fn array_raw(
-        &mut self, value: impl fmt::Display
-    ) -> Result<(), io::Error> {
-        self.append_array_head()?;
-        self.append_indent()?;
-        write!(self.target, "{}", json_str(value))
+    pub fn array_raw(&mut self, value: impl fmt::Display) {
+        self.append_array_head();
+        self.append_indent();
+        write!(self.target, "{}", json_str(value));
     }
 
-    fn push_str(&mut self, s: &str) -> Result<(), io::Error> {
-        self.target.write_all(s.as_ref())
-    }
-
-    fn append_key(
-        &mut self, key: impl fmt::Display
-    ) -> Result<(), io::Error> {
+    fn append_key(&mut self, key: impl fmt::Display) {
         if self.empty {
             self.empty = false
         }
         else {
-            self.push_str(",\n")?;
+            self.target.write_str(",\n");
         }
-        self.append_indent()?;
-        self.push_str("\"")?;
-        write!(self.target, "{}", json_str(key))?;
-        self.push_str("\"")?;
-        self.push_str(": ")?;
-        Ok(())
+        self.append_indent();
+        self.target.push('"');
+        write!(self.target, "{}", json_str(key));
+        self.target.push('"');
+        self.target.write_str(": ");
     }
 
-    fn append_array_head(&mut self) -> Result<(), io::Error> {
+    fn append_array_head(&mut self) {
         if self.empty {
             self.empty = false
         }
         else {
-            self.push_str(",\n")?;
+            self.target.write_str(",\n");
         }
-        Ok(())
     }
 
-    fn append_indent(&mut self) -> Result<(), io::Error> {
+    fn append_indent(&mut self) {
         for _ in 0..self.indent {
-            self.push_str("   ")?;
+            self.target.write_str("   ");
         }
-        Ok(())
     }
 }
 

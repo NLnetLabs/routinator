@@ -1,16 +1,15 @@
 //! Handles endpoints related to output of payload deltas.
 
-use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use rpki::rtr::Serial;
 use rpki::rtr::payload::{Aspa, RouteOrigin, RouterKey};
 use rpki::rtr::server::NotifySender;
-use crate::output::{FrameWriter, WriteOutput};
 use crate::payload::{PayloadDelta, PayloadSnapshot, SharedHistory};
 use crate::utils::date::format_iso_date;
 use crate::utils::json::JsonBuilder;
+use crate::utils::stream::WriteBuffer;
 use super::request::Request;
 use super::response::{ContentType, Response, ResponseBuilder};
 
@@ -65,30 +64,22 @@ fn handle_delta(
     session: u64, from_serial: Serial, to_serial: Serial,
     delta: Arc<PayloadDelta>, created: DateTime<Utc>,
 ) -> Response {
-    let (mut writer, response) = ResponseBuilder::ok().content_type(
+    ResponseBuilder::ok().content_type(
         ContentType::JSON
-    ).stream_frames();
-    tokio::spawn(async move {
-        let _ = write_delta(
-            session, from_serial, to_serial, &delta, created, &mut writer
-        ).await;
-    });
-    response
+    ).stream_buffered(move |target| {
+        write_delta(session, from_serial, to_serial, delta, created, target)
+    })
 }
 
 fn handle_reset(
     session: u64, to_serial: Serial, snapshot: Arc<PayloadSnapshot>,
     created: DateTime<Utc>,
 ) -> Response {
-    let (mut writer, response) = ResponseBuilder::ok().content_type(
+    ResponseBuilder::ok().content_type(
         ContentType::JSON
-    ).stream_frames();
-    tokio::spawn(async move {
-        let _ = write_snapshot(
-            session, to_serial, &snapshot, created, &mut writer
-        ).await;
-    });
-    response
+    ).stream_buffered(move |target| {
+        write_snapshot(session, to_serial, snapshot, created, target)
+    })
 }
 
 
@@ -122,9 +113,8 @@ pub async fn handle_notify_get_or_head(
         Ok(
             ResponseBuilder::ok().content_type(ContentType::JSON).body(
                 JsonBuilder::build(|json| {
-                    json.member_raw("session", session)?;
-                    json.member_raw("serial", serial)?;
-                    Ok(())
+                    json.member_raw("session", session);
+                    json.member_raw("serial", serial);
                 })
             )
         )
@@ -149,9 +139,9 @@ fn need_wait(
 
 async fn write_delta(
     session: u64, from_serial: Serial, to_serial: Serial,
-    delta: &PayloadDelta, created: DateTime<Utc>,
-    target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    delta: Arc<PayloadDelta>, created: DateTime<Utc>,
+    mut target: WriteBuffer
+) {
     write!(target, "\
         {{\
         \n  \"reset\": false,\
@@ -163,59 +153,58 @@ async fn write_delta(
         \n  \"announced\": [",
         session, to_serial, from_serial,
         created.timestamp(), format_iso_date(created),
-    )?;
+    );
 
     let mut first = true;
 
     for origin in delta.announced_origins() {
-        append_delimiter(&mut first, target)?;
-        append_origin(origin, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_origin(origin, &mut target).await;
     }
 
     for key in delta.announced_router_keys() {
-        append_delimiter(&mut first, target)?;
-        append_router_key(key, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_router_key(key, &mut target).await;
     }
 
     for aspa in delta.announced_aspas() {
-        append_delimiter(&mut first, target)?;
-        append_aspa(aspa, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_aspa(aspa, &mut target).await;
     }
 
     write!(target, "\
         \n  ],\
         \n  \"withdrawn\": [",
-    )?;
+    );
 
     let mut first = true;
 
     for origin in delta.withdrawn_origins() {
-        append_delimiter(&mut first, target)?;
-        append_origin(origin, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_origin(origin, &mut target).await;
     }
 
     for key in delta.withdrawn_router_keys() {
-        append_delimiter(&mut first, target)?;
-        append_router_key(key, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_router_key(key, &mut target).await;
     }
 
     for aspa in delta.withdrawn_aspas() {
-        append_delimiter(&mut first, target)?;
-        append_aspa(aspa, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_aspa(aspa, &mut target).await;
     }
 
-    write!(target, "\n  ]\n}}\n")?;
-    target.finalize().await
+    write!(target, "\n  ]\n}}\n");
 }
 
 
 async fn write_snapshot(
     session: u64,
     to_serial: Serial,
-    snapshot: &PayloadSnapshot,
+    snapshot: Arc<PayloadSnapshot>,
     created: DateTime<Utc>,
-    target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    mut target: WriteBuffer,
+) {
     write!(target, "\
         {{\
         \n  \"reset\": true,\
@@ -226,47 +215,45 @@ async fn write_snapshot(
         \n  \"announced\": [",
         session, to_serial,
         created.timestamp(), format_iso_date(created),
-    )?;
+    );
 
     let mut first = true;
 
     for (origin, _) in snapshot.origins() {
-        append_delimiter(&mut first, target)?;
-        append_origin(origin, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_origin(origin, &mut target).await;
     }
 
     for (key, _) in snapshot.router_keys() {
-        append_delimiter(&mut first, target)?;
-        append_router_key(key, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_router_key(key, &mut target).await;
     }
 
     for (aspa, _) in snapshot.aspas() {
-        append_delimiter(&mut first, target)?;
-        append_aspa(aspa, target).await?;
+        append_delimiter(&mut first, &mut target);
+        append_aspa(aspa, &mut target).await;
     }
 
-    write!(target, "\n  ]\n}}\n")?;
-    target.finalize().await
+    write!(target, "\n  ]\n}}\n");
 
 }
 
 
 fn append_delimiter(
-    first: &mut bool, target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    first: &mut bool, target: &mut WriteBuffer,
+) {
     if *first {
         *first = false;
     }
     else {
-        write!(target, ",")?;
+        write!(target, ",");
     }
-    Ok(())
 }
 
 
 async fn append_origin(
-    origin: RouteOrigin, target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    origin: RouteOrigin, target: &mut WriteBuffer,
+) {
     write!(target, "\
         \n    {{\
         \n        \"type\": \"routeOrigin\",\
@@ -277,13 +264,13 @@ async fn append_origin(
         origin.asn,
         origin.prefix.addr(), origin.prefix.prefix_len(),
         origin.prefix.resolved_max_len()
-    )?;
-    target.flush().await
+    );
+    target.flush_buf().await
 }
 
 async fn append_router_key(
-    key: &RouterKey, target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    key: &RouterKey, target: &mut WriteBuffer,
+) {
     write!(target, "\
         \n    {{\
         \n        \"type\": \"routerKey\",\
@@ -294,32 +281,32 @@ async fn append_router_key(
         key.key_identifier,
         key.asn,
         key.key_info,
-    )?;
-    target.flush().await
+    );
+    target.flush_buf().await
 }
 
 async fn append_aspa(
-    aspa: &Aspa, target: &mut FrameWriter
-) -> Result<(), io::Error> {
+    aspa: &Aspa, target: &mut WriteBuffer,
+) {
     write!(target, "\
         \n  {{\
         \n      \"type\": \"aspa\",
         \n      \"customerAsn\": \"{}\",\
         \n      \"providerAsns\": [",
         aspa.customer,
-    )?;
+    );
     let mut first_aspa = true;
     for asn in aspa.providers.iter() {
         if first_aspa {
-            write!(target, "\"{asn}\"")?;
+            write!(target, "\"{asn}\"");
             first_aspa = false
         }
         else {
-            write!(target, ", \"{asn}\"")?;
+            write!(target, ", \"{asn}\"");
         }
     }
-    write!(target, "]\n\n    }}")?;
-    target.flush().await
+    write!(target, "]\n\n    }}");
+    target.flush_buf().await
 }
 
 

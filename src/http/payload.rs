@@ -73,11 +73,9 @@ impl State {
             Ok(res.empty())
         }
         else {
-            let (writer, response) = res.stream_frames();
-            tokio::spawn(async move {
-                output.write_frames(snapshot, metrics, format, writer).await
-            });
-            Ok(response)
+            Ok(res.stream_buffered(move |target| {
+                output.write_buffered(snapshot, metrics, format, target)
+            }))
         }
     }
 }
