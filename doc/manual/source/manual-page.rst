@@ -4,13 +4,17 @@ Manual Page
 Synopsis
 --------
 
+:program:`routinator` [``options``] :subcmd:`server` [``server-options``]
+
 :program:`routinator` [``options``] :subcmd:`vrps` [``vrps-options``] [:samp:`-o {output-file}`] [:samp:`-f {format}`]
 
 :program:`routinator` [``options``] :subcmd:`validate` [``validate-options``] [:samp:`-a {asn}`] [:samp:`-p {prefix}`]
 
-:program:`routinator` [``options``] :subcmd:`server` [``server-options``]
+:program:`routinator` [``options``] :subcmd:`rsc` [``rsc-options``] :samp:`{rsc-path}`
 
 :program:`routinator` [``options``] :subcmd:`update` [``update-options``]
+
+:program:`routinator` [``options``] :subcmd:`config` [``server-options``]
 
 :program:`routinator` [``archive-stats``] :subcmd:`archive-stats` :samp:`{path}`
 
@@ -24,7 +28,7 @@ Description
 -----------
 
 Routinator collects and processes Resource Public Key Infrastructure (RPKI)
-data. It validates the Route Origin Attestations contained in the data and
+data. It validates the Route Origin Authorisations contained in the data and
 makes them available to your BGP routing workflow.
 
 It can run in one-shot mode outputting a list of validated ROA payloads in
@@ -96,19 +100,17 @@ The available options are:
 
 .. option:: -x file, --exceptions=file
 
-      Provides the path to a local exceptions file. The option can be used
-      multiple times to specify more than one file to use. Each file is a
-      JSON file as described in :rfc:`8416`. It lists both route origins that
-      should be filtered out of the output as well as origins that should be
-      added.
+      Specify a local exceptions file in JSON format. Repeat this option to
+      load multiple files. SLURM version 1 (:rfc:`8416`) supports filters and
+      local assertions for route origins and BGPsec router keys. Since
+      version 0.16.0, Routinator also reads SLURM version 2 files, which can
+      filter ASPA payloads by customer ASN and add local provider lists.
 
-.. option:: --strict
+.. option:: --relaxed
 
-      If this option is present, the repository will be validated in strict
+      If this option is present, the repository won't be validated in strict
       mode following the requirements laid out by the standard documents very
-      closely. With the current RPKI repository, using this option will lead
-      to a rather large amount of invalid route origins and should therefore
-      not be used in practice.
+      closely.
 
       See `RELAXED DECODING`_ below for more information.
 
@@ -126,34 +128,33 @@ The available options are:
       A policy of *reject* instructs Routinator to consider all stale objects
       invalid. This will result in all material published by the CA issuing
       this manifest and CRL to be invalid including all material of any child
-      CA. 
+      CA.
 
       The *warn* policy will allow Routinator to consider any stale object to
       be valid. It will, however, print a warning in the log allowing an
-      operator to follow up on the issue. 
+      operator to follow up on the issue.
 
       Finally, the *accept* policy will cause Routinator to quietly accept
       any stale object as valid.
-      
-      In Routinator 0.8.0 and newer, *reject* is the default policy if the 
-      option is not provided. In version 0.7.0 the default for this option 
+
+      In Routinator 0.8.0 and newer, *reject* is the default policy if the
+      option is not provided. In version 0.7.0 the default for this option
       was *warn*. In all previous versions *warn* was hard-wired.
 
 .. option:: --unsafe-vrps=policy
 
       This option defines how to deal with "unsafe VRPs." If the address
       prefix of a VRP overlaps with any resources assigned to a CA that has
-      been rejected because if failed to validate completely, the VRP is said
+      been rejected because it failed to validate completely, the VRP is said
       to be unsafe since using it may lead to legitimate routes being flagged
       as RPKI invalid.
 
       There are three options how to deal with unsafe VRPs:
 
       A policy of *reject* will filter out these VRPs. Warnings will be
-      logged to indicate which VRPs have been filtered
+      logged to indicate which VRPs have been filtered.
 
-      The *warn* policy will log warnings for unsafe VRPs but will add them
-      to the valid VRPs.
+      The *warn* policy retains unsafe VRPs and logs each one at info level.
 
       Finally, the *accept* policy will quietly add unsafe VRPs to the valid
       VRPs. This is the default policy.
@@ -163,10 +164,10 @@ The available options are:
 
 .. option:: --unknown-objects=policy
 
-      Defines how to deal with unknown types  of  RPKI  objects.  Currently,
-      only certificates (.cer), CRLs (.crl), manifests (.mft), ROAs (.roa),
-      and Ghostbuster Records (.gbr) are allowed to appear in the RPKI
-      repository.
+      Defines how to deal with unknown RPKI object types. During repository
+      validation, Routinator recognises certificates (.cer), CRLs (.crl),
+      manifests (.mft), ROAs (.roa), ASPAs (.asa) and Ghostbuster Records
+      (.gbr).
 
       There are, once more, three policies for dealing with an object of any
       other type:
@@ -271,7 +272,7 @@ The available options are:
       RRDP repository before Routinator falls back to using rsync. The
       default is 3600 seconds. If the given value is smaller than twice the
       refresh time, it is silently increased to that value.
-      
+
       The actual time is chosen at random between the refresh time and this
       value in order to spread out load on the rsync server.
 
@@ -282,7 +283,7 @@ The available options are:
       instead. If the option is missing, the default of 100 is used.
 
 .. option:: --rrdp-max-delta-list-len=len
- 
+
       If the number of deltas included in the notification file of an RRDP
       repository is larger than the value provided, the delta list is
       considered empty and the snapshot is used instead. If the option is
@@ -345,15 +346,15 @@ The available options are:
       The maximum number of CAs a given CA may be away from a trust anchor
       certificate before it is rejected. The default value is 32.
 
-.. option:: --enable-bgpsec
+.. option:: --disable-bgpsec
 
-      If this option is present, BGPsec router keys will be processed
-      during validation and included in the produced data set.
+      If this option is present, BGPsec router keys will not be processed
+      during validation and not included in the produced data set.
 
-.. option:: --enable-aspa
+.. option:: --disable-aspa
 
-      If this option is present, ASPA assertions will be processed
-      during validation and included in the produced data set.
+      If this option is present, ASPA assertions will not be processed
+      during validation and not included in the produced data set.
 
 .. option:: --dirty
 
@@ -375,7 +376,7 @@ The available options are:
       More specifically, a single :option:`-v` increases the log level from
       the default of *warn* to *info*, specifying it more than once increases
       it to *debug*.
-      
+
       See `LOGGING`_ below for more information on what information is logged
       at the different levels.
 
@@ -402,12 +403,6 @@ The available options are:
 
       Redirect logging output to the given file.
 
-.. option:: --log-repository-issues
-
-      Log information about problems encountered while fetching and validating
-      data. Normally, this information is only made available via the status
-      HTTP endpoints.
-
 .. option:: -h, --help
 
       Print some help information.
@@ -421,329 +416,6 @@ Commands
 
 Routinator provides a number of operations around the local RPKI repository.
 These can be requested by providing different commands on the command line.
-
-.. subcmd:: vrps
-
-    This command requests that Routinator update the local repository and
-    then validate the Route Origin Attestations in the repository and output
-    the valid route origins, which are also known as Validated ROA Payloads
-    or VRPs, as a list.
-
-    .. option:: -o file, --output=file
-
-           Specifies the output file to write the list to. If this option is
-           missing or file is ``-`` the list is printed to standard output.
-
-    .. option:: -f format, --format=format
-
-           The output format to use. Routinator currently supports the
-           following formats:
-
-           csv
-                  The list is formatted as lines of comma-separated values of
-                  the autonomous system number, the prefix in slash notation,
-                  the maximum prefix length, and an abbreviation for the
-                  trust anchor the entry is derived from. The latter is the
-                  name of the TAL file without the extension *.tal*. This can
-                  be overwritten with the *tal-labels* config file option.
-
-                  This is the default format used if the :option:`-f` option
-                  is missing.
-
-           csvcompat
-                  The same as *csv* except that all fields are embedded in
-                  double quotes and the autonomous system number is given
-                  without the prefix ``AS``. This format is pretty much
-                  identical to the CSV produced by the RIPE NCC Validator.
-
-           csvext
-                  An extended version of csv each line contains these
-                  comma-separated values: the rsync URI of the ROA the line
-                  is taken from (or "N/A" if it isn't from a ROA), the
-                  autonomous system number, the prefix in slash notation, the
-                  maximum prefix length, the not-before date and not-after
-                  date of the validity of the ROA.
-
-                  This format was used in the RIPE NCC RPKI Validator version
-                  1. That version produces one file per trust anchor. This is
-                  not currently supported by Routinator -- all entries will
-                  be in one single output file.
-
-           json
-                  The list is placed into a JSON object with up to four
-                  members: *roas* contains the validated route origin
-                  authorizations, *routerKeys* contains the validated 
-                  BGPsec router keys, *aspas* contains the validated
-                  ASPA payload, and *metadata* contains some information
-                  about the validation run itself. Of the first three, only
-                  those members are present that have not been disabled or
-                  excluded.
-
-                  The *roas* member contains an array of objects with four
-                  elements each: The autonomous system number of the network
-                  authorized to originate a prefix in *asn*, the prefix in
-                  slash notation in *prefix*, the maximum prefix length of
-                  the announced route in *maxLength*, and the trust anchor
-                  from which the authorization was derived in *ta*.
-
-                  The *routerKeys* member contains an array of objects with
-                  four elements each: The autonomous system using the router
-                  key is given in *asn*, the key identifier as a string of
-                  hexadecimal digits in *SKI*, the actual public key as a
-                  Base 64 encoded string in *routerPublicKey*, and the trust
-                  anchor from which the authorization was derived in *ta*.
-
-                  The *aspa* member contains an array of objects with four
-                  members each: The *customer* member contains the customer
-                  ASN, *afi* the address family as either "ipv4" or "ipv6",
-                  *providers* contains the provider ASN set as an array, and
-                  the trust anchor from which the authorization was derived
-                  in *ta*.
-
-                  The output object also includes a member named *metadata*
-                  which provides additional information. Currently, this is a
-                  member *generated* which provides the time the list was
-                  generated as a Unix timestamp, and a member *generatedTime*
-                  which provides the same time but in the standard ISO date
-                  format.
-
-                  If only route origins are included, this format is identical
-                  to that produced by the RIPE NCC
-                  RPKI Validator except for different naming of the trust
-                  anchor.
-                  Routinator uses the name of the TAL file without the
-                  extension *.tal* whereas the RIPE NCC Validator has a
-                  dedicated name for each.
-
-           jsonext
-                  The list is placed into a JSON object with up to four
-                  members: *roas* contains the validated route origin
-                  authorizations, *routerKeys* contains the validated 
-                  BGPsec router keys, *aspas* contains the validated
-                  ASPA payload, and *metadata* contains some information
-                  about the validation run itself. Of the first three, only
-                  those members are present that have not been disabled or
-                  excluded.
-
-                  The *roas* member contains an array of objects with four
-                  elements each: The autonomous system number of the network
-                  authorized to originate a prefix in *asn*, the prefix in
-                  slash notation in *prefix*, the maximum prefix length of
-                  the announced route in *maxLength*, and extended
-                  information about the source of the authorization in
-                  *source*. 
-
-                  The *routerKeys* member contains an array of objects with
-                  four elements each: The autonomous system using the router
-                  key is given in *asn*, the key identifier as a string of
-                  hexadecimal digits in *SKI*, the actual public key as a
-                  Base 64 encoded string in *routerPublicKey*, and extended
-                  information about the source of the key is contained in
-                  *source*.
-
-                  The *aspa* member contains an array of objects with four
-                  members each: The *customer* member contains the customer
-                  ASN, *afi* the address family as either "ipv4" or "ipv6",
-                  *providers* contains the provider ASN set as an array, and
-                  information about the source of the data can be found in
-                  *source*.
-
-                  This source information the same for route origins and
-                  router keys. It consists of an array. Each item in that
-                  array is an object providing details of a source.
-                  The object will have a *type* of *roa* if it was derived
-                  from a valid ROA object, *cer* if it was derived from
-                  a published router certificate, or *exception* if it was an
-                  assertion in a local exception file.
-
-                  For RPKI objects, *tal* provides the name of the trust
-                  anchor locator the object was published under, *uri*
-                  provides the rsync URI of the ROA or router certificate,
-                  *validity* provides the validity of the ROA itself,
-                  *chainValidity* the validity considering the validity of
-                  the certificates along the validation chain, and
-                  *stale* the time when any of the publication points along
-                  the validation chain becomes stale.
-
-                  For  assertions from local exceptions, *path* will provide
-                  the path of the local exceptions file and, optionally,
-                  *comment* will provide the comment if given for the
-                  assertion.
-
-                  The output object also includes a member named *metadata*
-                  which provides additional information. Currently, this is a
-                  member *generated* which provides the time the list was
-                  generated as a Unix timestamp, and a member *generatedTime*
-                  which provides the same time but in the standard ISO date
-                  format.
-                  
-                  Please note that because of this additional information,
-                  output in ``jsonext`` format will be quite large.
-
-           slurm
-                  The list is formatted as locally added assertions of a
-                  local exceptions file defined by RFC 8416 (also known as
-                  SLURM version 1). The produced file will have empty 
-                  validation output filters. This version does not support 
-                  ASPA.
-
-           slurm2
-                  The list is formatted as locally added assertions of a
-                  local exceptions file defined by 
-                  draft-ietf-sidrops-aspa-slurm-02 (also known as SLURM 
-                  version 2). The produced file will have empty validation 
-                  output filters.
-
-           openbgpd
-                  Choosing this format causes Routinator to produce a
-                  *roa-set* configuration item for the OpenBGPD
-                  configuration.
-
-           bird1
-                  Choosing this format causes Routinator to produce a *roa
-                  table* configuration item for the BIRD1 configuration.
-
-           bird2
-                  Choosing this format causes Routinator to produce a *roa
-                  table* configuration item for the BIRD2 configuration.
-
-           rpsl
-                  This format produces a list of RPSL objects with the
-                  authorization in the fields *route*, *origin*, and
-                  *source*. In addition, the fields *descr*, *mnt-by*,
-                  *created*, and *last-modified*, are present with more or
-                  less meaningful values.
-
-           summary
-                  This format produces a summary of the content of the RPKI
-                  repository. For each trust anchor, it will print the number
-                  of verified ROAs and VRPs. Note that this format does not
-                  take filters into account. It will always provide numbers
-                  for the complete repository.
-
-           none
-                  This format produces no output whatsoever.
-
-    .. option:: -n, --noupdate
-
-           The repository will not be updated before producing the list.
-
-    .. option:: --u, --update-after=minutes
-
-           The repostory will only be updated if the last update was more
-           than the given number of minutes ago.
-
-    .. option:: --complete
-
-           If any of the rsync commands needed to update the repository
-           failed, complete the operation but provide exit status 2. If this
-           option is not given, the operation will complete with exit status
-           0 in this case.
-
-    .. option:: -a asn, --select-asn=asn
-
-           Only output VRPs for the given ASN. The option can be given
-           multiple times, in which case VRPs for all provided ASNs are
-           provided. ASNs can be given with or without the prefix *AS*.
-
-    .. option:: -p prefix, --select-prefix=prefix
-
-           Only output VRPs with an address prefix that covers the given
-           prefix, i.e., whose prefix is equal to or less specific than the
-           given prefix. This will include VRPs regardless of their ASN and
-           max length. In other words, the output will include all VRPs that
-           need to be considered when deciding whether an announcement for
-           the prefix is RPKI valid or invalid.
-
-           The option can be given multiple times, in which case VRPs for all
-           prefixes are provided. It can also be combined with one or more
-           ASN selections. Then all matching VRPs are included. That is,
-           selectors combine as "or" not "and".
-
-    .. option:: -m, --more-specifics
-
-           Include VRPs with prefixes that are more specifics of those given
-           by the :option:`-p` option. Without this option, only VRPs with
-           prefixes equal or less specific are included.
-
-           Note that VRPs with more specific prefixes have no influence on
-           whether a route is RPKI valid or invalid and therefore these VRPs
-           are of an informational nature only.
-    
-    .. option:: --no-route-origins, --no-router-keys, --no-aspas
-
-           These three options can be used to exclude the various payload
-           types from being included in the output.
-
-
-.. subcmd:: validate
-
-       This command can be used to perform RPKI route origin validation for
-       one or more route announcements. Routinator will determine whether the
-       provided announcements are RPKI valid, invalid, or not found.
-       
-       A single route announcement can be given directly on the command line:
-
-       .. option:: -a asn, --asn=asn
-
-              The AS Number of the autonomous system that originated the
-              route announcement. ASNs can be given with or without the
-              prefix *AS*.
-
-       .. option:: -p prefix, --prefix=prefix
-
-              The address prefix the route announcement is for.
-
-       .. option:: -j, --json
-
-              A detailed analysis on the reasoning behind the validation is
-              printed in JSON format including lists of the VRPs that caused
-              the particular result. If this option is omitted, Routinator
-              will only print the determined state.
-
-       Alternatively, a list of route announcements can be read from a file
-       or standard input.
-
-       .. option:: -i file, --input=file
-       
-              If present, input is read from the given file. If the file is
-              given is a single dash, input is read from standard output.
-              
-       .. option:: -j, --json
-
-              If this option is provided, the input is assumed to be JSON
-              format. It should consist of a single object with one  member
-              *routes*  which contains an array of objects. Each object
-              describes one route announcement through its *prefix* and *asn*
-              members which contain a prefix and originating AS Number as
-              strings, respectively.
-
-              If the option is not provided, the input is assumed to consist
-              of simple plain text with one route announcement per line,
-              provided as a prefix followed by an ASCII-art arrow =>
-              surrounded by white space and followed by the AS Number of
-              originating autonomous system.
-
-       The following additional options are available independently of the
-       input method.
-
-       .. option:: -o file, --output=file
-       
-              Output is written to the provided file. If the option is
-              omitted or *file* is given as a single dash, output is written
-              to standard output.
-
-       .. option:: -n, --noupdate
-
-              The repository will not be updated before performing
-              validation.
-
-       .. option:: --complete
-
-              If any of the rsync commands needed to update the repository
-              failed, complete the operation but provide exit status 2. If
-              this option is not given, the operation will complete with exit
-              status 0 in this case.
 
 .. subcmd:: server
 
@@ -777,10 +449,12 @@ These can be requested by providing different commands on the command line.
               Specifies a local address and port to listen on for incoming
               RTR connections.
 
-              Routinator supports both protocol version 0 defined in
-              :rfc:`6810` and version 1 defined in :rfc:`8210`. However, it
-              does not support router keys introduced in version 1.  IPv6
-              addresses must be enclosed in square brackets. You can provide
+              Routinator supports RTR versions 0 (:rfc:`6810`), 1
+              (:rfc:`8210`) and 2. All three versions carry route origins.
+              Versions 1 and 2 also carry BGPsec router keys. ASPA payloads
+              require version 2.
+
+              Enclose IPv6 addresses in square brackets. You can provide
               the option multiple times to let Routinator listen on multiple
               address-port pairs.
 
@@ -825,10 +499,10 @@ These can be requested by providing different commands on the command line.
               be used for the RTR protocol.
 
        .. option:: --rtr-tcp-keepalive=seconds
-        
+
               The number of seconds to wait before sending a TCP keepalive on
               an established RTR  connection. By  default, TCP keepalive is
-              enabled on all RTR connections with an idle time of 60 seconds. 
+              enabled on all RTR connections with an idle time of 60 seconds.
               Set this option to 0 to disable keepalives.
 
               On some systems, notably OpenBSD, this option only enables TCP
@@ -836,7 +510,7 @@ These can be requested by providing different commands on the command line.
               use the system's own mechanisms to change the idle times.
 
        .. option:: --rtr-client-metrics
-       
+
               If provided, the server metrics will include separate metrics
               for every RTR client. Clients are identified by their RTR
               source IP address. This is disabled by default to avoid
@@ -872,23 +546,15 @@ These can be requested by providing different commands on the command line.
               The amount of seconds the server should wait after having
               finished updating and validating the local repository before
               starting to update again. The next update will be earlier if
-              objects in the repository expire earlier and min-refresh is set. 
+              objects in the repository expire earlier and min-refresh is set.
               The default value is 600 seconds.
 
        .. option:: --min-refresh=seconds
 
-              The amount of seconds the server should at least wait after 
-              having finished updating and validating the local repository 
+              The amount of seconds the server should at least wait after
+              having finished updating and validating the local repository
               before starting to update again. If not set this will default to
               refresh.
-
-       .. option:: --refresh=seconds
-
-              The amount of seconds the server should wait after having
-              finished updating and validating the local repository before
-              starting to update again. The next update will be earlier if
-              objects in the repository expire earlier. The default value is
-              600 seconds.
 
        .. option:: --retry=seconds
 
@@ -958,6 +624,337 @@ These can be requested by providing different commands on the command line.
               listening sockets for HTTP and RTR have been created.
 
 
+.. subcmd:: vrps
+
+    By default, this command updates the local repository and validates its
+    contents. It writes the resulting payloads in the selected output format.
+    The default CSV format lists Validated ROA Payloads (VRPs). Formats such
+    as JSON can also include BGPsec router keys and ASPA payloads.
+
+    .. option:: -o file, --output=file
+
+           Specifies the output file to write the list to. If this option is
+           missing or file is ``-`` the list is printed to standard output.
+
+    .. option:: -f format, --format=format
+
+           The output format to use. Routinator currently supports the
+           following formats:
+
+           csv
+                  The list is formatted as lines of comma-separated values of
+                  the autonomous system number, the prefix in slash notation,
+                  the maximum prefix length, and an abbreviation for the
+                  trust anchor the entry is derived from. The latter is the
+                  name of the TAL file without the extension *.tal*. This can
+                  be overwritten with the *tal-labels* config file option.
+
+                  This is the default format used if the :option:`-f` option
+                  is missing.
+
+           csvcompat
+                  The same as *csv* except that all fields are embedded in
+                  double quotes and the autonomous system number is given
+                  without the prefix ``AS``. This format is pretty much
+                  identical to the CSV produced by the RIPE NCC Validator.
+
+           csvext
+                  An extended version of csv each line contains these
+                  comma-separated values: the rsync URI of the ROA the line
+                  is taken from (or "N/A" if it isn't from a ROA), the
+                  autonomous system number, the prefix in slash notation, the
+                  maximum prefix length, the not-before date and not-after
+                  date of the validity of the ROA.
+
+                  This format was used in the RIPE NCC RPKI Validator version
+                  1. That version produces one file per trust anchor. This is
+                  not currently supported by Routinator -- all entries will
+                  be in one single output file.
+
+           json
+                  The list is placed into a JSON object with up to four
+                  members: *roas* contains the validated route origin
+                  authorizations, *routerKeys* contains the validated
+                  BGPsec router keys, *aspas* contains the validated
+                  ASPA payload, and *metadata* contains some information
+                  about the validation run itself. Of the first three, only
+                  those members are present that have not been disabled or
+                  excluded.
+
+                  The *roas* member contains an array of objects with four
+                  elements each: The autonomous system number of the network
+                  authorized to originate a prefix in *asn*, the prefix in
+                  slash notation in *prefix*, the maximum prefix length of
+                  the announced route in *maxLength*, and the trust anchor
+                  from which the authorization was derived in *ta*.
+
+                  The *routerKeys* member contains an array of objects with
+                  four elements each: The autonomous system using the router
+                  key is given in *asn*, the key identifier as a string of
+                  hexadecimal digits in *SKI*, the actual public key as a
+                  Base 64 encoded string in *routerPublicKey*, and the trust
+                  anchor from which the authorization was derived in *ta*.
+
+                  Each entry in *aspas* contains the customer ASN in
+                  *customer*, an array of provider ASNs in *providers*, and
+                  the trust anchor name in *ta*. For all three payload types,
+                  *ta* is ``"N/A"`` for a payload derived solely from local
+                  assertions.
+
+                  The output object also includes a member named *metadata*
+                  which provides additional information. Currently, this is a
+                  member *generated* which provides the time the list was
+                  generated as a Unix timestamp, and a member *generatedTime*
+                  which provides the same time but in the standard ISO date
+                  format.
+
+                  If only route origins are included, this format is identical
+                  to that produced by the RIPE NCC
+                  RPKI Validator except for different naming of the trust
+                  anchor.
+                  Routinator uses the name of the TAL file without the
+                  extension *.tal* whereas the RIPE NCC Validator has a
+                  dedicated name for each.
+
+           jsonext
+                  The list is placed into a JSON object with up to four
+                  members: *roas* contains the validated route origin
+                  authorizations, *routerKeys* contains the validated
+                  BGPsec router keys, *aspas* contains the validated
+                  ASPA payload, and *metadata* contains some information
+                  about the validation run itself. Of the first three, only
+                  those members are present that have not been disabled or
+                  excluded.
+
+                  The *roas* member contains an array of objects with four
+                  elements each: The autonomous system number of the network
+                  authorized to originate a prefix in *asn*, the prefix in
+                  slash notation in *prefix*, the maximum prefix length of
+                  the announced route in *maxLength*, and extended
+                  information about the source of the authorization in
+                  *source*.
+
+                  The *routerKeys* member contains an array of objects with
+                  four elements each: The autonomous system using the router
+                  key is given in *asn*, the key identifier as a string of
+                  hexadecimal digits in *SKI*, the actual public key as a
+                  Base 64 encoded string in *routerPublicKey*, and extended
+                  information about the source of the key is contained in
+                  *source*.
+
+                  Each entry in *aspas* contains the customer ASN in
+                  *customer*, an array of provider ASNs in *providers*, and
+                  an array of contributing sources in *source*.
+
+                  For route origins, router keys and ASPA payloads, each
+                  entry in *source* identifies its *type*: *roa* for a ROA,
+                  *cer* for a router certificate, *aspa* for an ASPA object,
+                  or *exception* for a local assertion.
+
+                  For published objects, *tal* names the trust anchor locator
+                  and *uri* gives the object's rsync URI when available.
+                  *validity* gives the certificate's validity period and
+                  *chainValidity* accounts for validity along the chain.
+                  *stale* gives the time when the first publication point
+                  along that chain becomes stale.
+
+                  For assertions from local exceptions, *path* will provide
+                  the path of the local exceptions file and, optionally,
+                  *comment* will provide the comment if given for the
+                  assertion.
+
+                  The output object also includes a member named *metadata*
+                  which provides additional information. Currently, this is a
+                  member *generated* which provides the time the list was
+                  generated as a Unix timestamp, and a member *generatedTime*
+                  which provides the same time but in the standard ISO date
+                  format.
+
+                  Please note that because of this additional information,
+                  output in ``jsonext`` format will be quite large.
+
+           slurm
+                  The list is formatted as locally added assertions of a
+                  local exceptions file defined by RFC 8416 (also known as
+                  SLURM version 1). The produced file will have empty
+                  validation output filters. This version does not support
+                  ASPA.
+
+           slurm2
+                  Write the selected payloads as local assertions in a SLURM
+                  version 2 file with empty validation output filters. ASPA
+                  assertions use ``customerAsn`` and ``providerAsns``.
+
+           openbgpd
+                  Choosing this format causes Routinator to produce a
+                  *roa-set* configuration item for the OpenBGPD
+                  configuration.
+
+           bird1
+                  Choosing this format causes Routinator to produce a *roa
+                  table* configuration item for the BIRD1 configuration.
+
+           bird2
+                  Choosing this format causes Routinator to produce a *roa
+                  table* configuration item for the BIRD2 configuration.
+
+           rpsl
+                  This format produces a list of RPSL objects with the
+                  authorization in the fields *route*, *origin*, and
+                  *source*. In addition, the fields *descr*, *mnt-by*,
+                  *created*, and *last-modified*, are present with more or
+                  less meaningful values.
+
+           summary
+                  This format produces a summary of the content of the RPKI
+                  repository. For each trust anchor, it will print the number
+                  of verified ROAs and VRPs. Note that this format does not
+                  take filters into account. It will always provide numbers
+                  for the complete repository.
+
+           none
+                  This format produces no output whatsoever.
+
+    .. option:: -n, --noupdate
+
+           The repository will not be updated before producing the list.
+
+    .. option:: --u, --update-after=minutes
+
+           The repostory will only be updated if the last update was more
+           than the given number of minutes ago.
+
+    .. option:: --complete
+
+           If any of the rsync commands needed to update the repository
+           failed, complete the operation but provide exit status 2. If this
+           option is not given, the operation will complete with exit status
+           0 in this case.
+
+    .. option:: -a asn, --select-asn=asn
+
+           Select VRPs by origin ASN, router keys by their associated ASN
+           and ASPA payloads by customer ASN. An ASN appearing only in an
+           ASPA provider list does not select that payload. Repeat the option
+           to match any of the given ASNs. The *AS* prefix is optional.
+
+    .. option:: -p prefix, --select-prefix=prefix
+
+           Only output VRPs with an address prefix that covers the given
+           prefix, i.e., whose prefix is equal to or less specific than the
+           given prefix. This will include VRPs regardless of their ASN and
+           max length. In other words, the output will include all VRPs that
+           need to be considered when deciding whether an announcement for
+           the prefix is RPKI valid or invalid.
+
+           The option can be given multiple times, in which case VRPs for all
+           prefixes are provided. It can also be combined with one or more
+           ASN selections. The output includes payloads matching any selector.
+
+    .. option:: -m, --more-specifics
+
+           Include VRPs with prefixes that are more specifics of those given
+           by the :option:`-p` option. Without this option, only VRPs with
+           prefixes equal or less specific are included.
+
+           Note that VRPs with more specific prefixes have no influence on
+           whether a route is RPKI valid or invalid and therefore these VRPs
+           are of an informational nature only.
+
+    .. option:: --no-route-origins, --no-router-keys, --no-aspas
+
+           These three options can be used to exclude the various payload
+           types from being included in the output.
+
+
+.. subcmd:: validate
+
+       This command can be used to perform RPKI route origin validation for
+       one or more route announcements. Routinator will determine whether the
+       provided announcements are RPKI valid, invalid, or not found.
+
+       A single route announcement can be given directly on the command line:
+
+       .. option:: -a asn, --asn=asn
+
+              The AS Number of the autonomous system that originated the
+              route announcement. ASNs can be given with or without the
+              prefix *AS*.
+
+       .. option:: -p prefix, --prefix=prefix
+
+              The address prefix the route announcement is for.
+
+       .. option:: -j, --json
+
+              A detailed analysis on the reasoning behind the validation is
+              printed in JSON format including lists of the VRPs that caused
+              the particular result. If this option is omitted, Routinator
+              will only print the determined state.
+
+       Alternatively, a list of route announcements can be read from a file
+       or standard input.
+
+       .. option:: -i file, --input=file
+
+              If present, input is read from the given file. If the file is
+              given is a single dash, input is read from standard output.
+
+       .. option:: -j, --json
+
+              If this option is provided, the input is assumed to be JSON
+              format. It should consist of a single object with one  member
+              *routes*  which contains an array of objects. Each object
+              describes one route announcement through its *prefix* and *asn*
+              members which contain a prefix and originating AS Number as
+              strings, respectively.
+
+              If the option is not provided, the input is assumed to consist
+              of simple plain text with one route announcement per line,
+              provided as a prefix followed by an ASCII-art arrow =>
+              surrounded by white space and followed by the AS Number of
+              originating autonomous system.
+
+       The following additional options are available independently of the
+       input method.
+
+       .. option:: -o file, --output=file
+
+              Output is written to the provided file. If the option is
+              omitted or *file* is given as a single dash, output is written
+              to standard output.
+
+       .. option:: -n, --noupdate
+
+              The repository will not be updated before performing
+              validation.
+
+       .. option:: --complete
+
+              If any of the rsync commands needed to update the repository
+              failed, complete the operation but provide exit status 2. If
+              this option is not given, the operation will complete with exit
+              status 0 in this case.
+
+
+.. subcmd:: rsc
+
+       Validate a Resource Signed Checklist (RSC) against the RPKI tree.
+
+       The path to the RSC file needs to be given as a positional argument.
+       Upon success, the resources associated with the RSC will be printed.
+
+       .. option:: --document=path
+
+           Verify that the RSC file contains a signature for the given
+           document.
+
+       .. option:: -n, --noupdate
+
+              The repository will not be updated before performing
+              validation.
+
+
 .. subcmd:: update
 
        Updates the local repository by resyncing all known publication
@@ -980,21 +977,21 @@ These can be requested by providing different commands on the command line.
        Writes the content of all stored data to the file system. This is
        primarily intended for debugging but can be used to get access to the
        view of the RPKI data that Routinator currently sees.
-       
+
        .. option:: -o dir, --output=dir
-       
+
               Write the output to the given directory. If the option is omitted,
               the current directory is used.
-              
+
        Three directories will be created in the output directory:
-       
+
        The *rrdp* directory will contain all the files collected via RRDP
        from the various repositories. Each repository is stored in its own
        directory. The mapping between rpkiNotify URI and path is provided in
        the *repositories.json* file. For each repository, the files are
        stored in a directory structure based on the components of the file as
        rsync URI.
-       
+
        The *rsync* directory contains all the files collected via rsync. The
        files are stored in a directory structure based on the components of
        the file's rsync URI.
@@ -1005,6 +1002,11 @@ These can be requested by providing different commands on the command line.
        directory for each RRDP repository similarly structured to the *rrdp*
        directory and one additional directory *rsync* that contains files
        collected via rsync.
+
+.. subcmd:: config
+
+       Prints the effective configuration in TOML format to standard output
+       and exits. The output includes command-line overrides.
 
 .. subcmd:: archive-stats
 
@@ -1067,7 +1069,7 @@ All values can be overridden via the command line options.
 
       strict
             A boolean specifying whether strict validation should be
-            employed. If missing, strict validation will not be used.
+            employed. If missing or true, strict validation will be used.
 
       stale
             A string specifying the policy for dealing with stale objects.
@@ -1092,8 +1094,7 @@ All values can be overridden via the command line options.
                   Filter unsafe VRPs and add warning messages to the log.
 
             warn
-                  Warn about unsafe VRPs in the log but add them to the final
-                  set of VRPs.
+                  Retain unsafe VRPs and log each one at info level.
 
             accept
                   Quietly add unsafe VRPs to the final set of VRPs.  This is
@@ -1143,8 +1144,13 @@ All values can be overridden via the command line options.
             The options ``-rtO --delete`` are always passed to the command.
             The options listed in the option are added to it.
 
-            The options ``-e`` and ``--rsh``  are not allowed in the list
-            of arguments and will be rejected.
+            Routinator rejects the ``-e`` and ``--rsh`` options because they
+            let rsync invoke a remote shell. Since version 0.15.2, Routinator
+            also checks its process environment when it starts with rsync
+            enabled. If ``RSYNC_RSH`` is set, even to an empty value,
+            Routinator logs an error and exits. This check also applies when
+            the service inherits the variable and no ``rsync-args`` are
+            configured.
 
             If the option is not provided, Routinator will add ``-z`` and
             ``--no-motd``, as well as ``--contimeout=10`` if it is supported
@@ -1191,7 +1197,7 @@ All values can be overridden via the command line options.
             off the timeout.
 
       rrdp-read-timeout
-            An integer value that provides a timeout in seconds for 
+            An integer value that provides a timeout in seconds for
             RRDP-related network operations, primarily waiting to be
             able to read more data from the server. If the value is missing,
             a default timeout of 10 seconds will be used. Set the value to 0
@@ -1236,14 +1242,14 @@ All values can be overridden via the command line options.
 
       enable-bgpsec
             A boolean value specifying whether BGPsec router keys should be
-            included in the published dataset. If false or missing, no router
-            keys will be included.
+            included in the published dataset. If false, no router
+            keys will be included. Enabled by default.
 
 
       enable-aspa
             A boolean value specifying whether ASPA assertions should be
-            included in the published dataset. If false or missing, no ASPA
-            assertions will be included.
+            included in the published dataset. If false, no ASPA
+            assertions will be included. Enabled by default.
 
       dirty
             A boolean value which, if true, specifies that unused files and
@@ -1295,12 +1301,39 @@ All values can be overridden via the command line options.
             to syslog. The default value if this entry is missing is
             *daemon*.
 
+      repository-log-level
+            A string value specifying the maximum log level for which
+            repository log messages should be emitted. The default is *warn*.
 
-      log-repository-issues
-            A boolean that indicates when present and set to true that
-            information about problems encountered while fetching and
-            validating data should be logged. Normally, this information is
-            only made available via the status HTTP endpoints.
+            See `LOGGING`_ below for more information on what information is
+            logged at the different levels.
+
+      repository-log
+            A string specifying where to send repository log messages to.
+            This can be one of the following values:
+
+            stderr
+                  Repository log messages will be sent to standard error.
+
+            syslog
+                  Repository log messages will be sent to syslog.
+
+            file
+                  Repository log messages will be sent to the file specified
+                  through the repository-log-file configuration file entry.
+
+            The default if this value is missing is no logging.
+
+      repository-log-file
+            A string value containing the path to a file to which repo log
+            messages will be appended if the log configuration value is set
+            to file. In this case, the value is mandatory.
+
+      repository-syslog-facility
+            A string value specifying the syslog facility to use for logging
+            repository messages to syslog. The default value if this entry is
+            missing is *daemon*.
+
 
       rtr-listen
             An array of string values each providing an address and port on
@@ -1372,12 +1405,13 @@ All values can be overridden via the command line options.
             An integer value specifying the number of seconds Routinator
             should wait between consecutive validation runs in server mode.
             The next validation run will happen earlier if objects expire
-            earlier and min-refresh is set. The default is 600 seconds.
+            earlier and min-refresh is set. The default is 600 seconds. The
+            value is quietly limited to a week (or 604,800 seconds).
 
       min-refresh
             An integer value specifying the number of seconds Routinator
-            should at least wait between consecutive validation runs in server 
-            mode. If not set this will default to refresh. 
+            should at least wait between consecutive validation runs in server
+            mode. If not set this will default to refresh.
 
       retry
             An integer value specifying the number of seconds an RTR client
@@ -1389,8 +1423,7 @@ All values can be overridden via the command line options.
             is requested to use a data set if it cannot get an update before
             throwing it away and continuing with no data at all. The default
             is 7200 seconds if it cannot get an update before throwing it
-            away and continuing with no data at all. The default is 7200
-            seconds.
+            away and continuing with no data at all.
 
       history-size
             An integer value specifying how many change sets Routinator
@@ -1454,7 +1487,7 @@ The service only supports GET requests with the following paths:
 /log
       Returns the logging output of the last validation run. The log level
       matches that set upon start.
-      
+
       Note that the output is collected after each validation run and is
       therefore only available after the initial run has concluded.
 
@@ -1480,10 +1513,12 @@ The service only supports GET requests with the following paths:
       returned and their values should be passed as the query parameters in a
       future request.
 
-      The members *announced* and *withdrawn* contain arrays with route
-      origins that have been announced and withdrawn, respectively, since the
-      provided session and serial. If *reset* is *true*, the *withdrawn*
-      member is not present.
+      The *announced* and *withdrawn* arrays contain the payloads added and
+      removed since the requested version. Each item has a *type* of
+      ``routeOrigin``, ``routerKey`` or ``aspa``. An ASPA item contains the
+      customer ASN in ``customerAsn`` and an array of provider ASNs in
+      ``providerAsns``. When *reset* is *true*, *announced* contains the full
+      dataset and the response omits *withdrawn*.
 
 /json-delta/notify, /json-delta/notify?session=session&serial=serial
       Returns a JSON object with two members *session* and *serial* which
@@ -1495,14 +1530,14 @@ The service only supports GET requests with the following paths:
       set is available. This can be used as a means to get notified when
       the data set has been updated.
 
-In addition, the current set of VRPs is available for each output format at a
-path with the same name as the output format. E.g., the CSV output is
-available at ``/csv``.
+The current payloads are available at a path named after the output format.
+For example, ``/csv`` lists VRPs and ``/json`` can also include router keys
+and ASPA payloads.
 
-These paths accept selector expressions to limit the VRPs returned in the
-form of a query string. The field ``select-asn`` can be used to filter for
-ASNs and the field ``select-prefix`` can be used to filter for prefixes. The
-fields can be repeated multiple times.
+These paths accept the query parameters ``select-asn`` and ``select-prefix``.
+An ASN selects matching route origins, router keys and ASPA customer ASNs.
+A prefix selects VRPs. The response includes payloads matching any of the
+supplied selectors.
 
 In addition, the query parameter ``include=more-specifics`` will cause the
 inclusion of VRPs for more specific prefixes of prefixes given via
@@ -1539,8 +1574,8 @@ warn
 
 info
       Information about events and data that could be considered abnormal but
-      do not influence the set of VRPs produced. For example, when filtering
-      of unsafe VRPs is disabled, the unsafe VRPs are logged with this level.
+      do not influence the set of VRPs produced. For example, the *warn* policy
+      logs individual unsafe VRPs at this level.
 
 debug
       Information about the internal state of Routinator that may be useful
@@ -1566,28 +1601,15 @@ If a CA is rejected, none of its ROAs, ASPAs, or router keys will be added
 to the VRP set but also none of its child CAs will be considered at all;
 their published data will not be fetched or validated.
 
-If a prefix has its ROAs published by different CAs, this will lead to some
-of its VRPs being dropped while others are still added. If the VRP for the
-legitimately announced route is among those having been dropped, the route
-becomes RPKI invalid. This can happen both by operator error or through an
-active attack.
+If a rejected CA supplied the only VRP authorising a route, the route's
+origin validation state depends on the remaining VRPs. If none cover the
+announced prefix, the state is *NotFound*. If any cover the prefix but none
+authorise the announcement, the state is *Invalid*.
 
-In addition, if a VRP for a less specific prefix exists that covers the
-prefix of the dropped VRP, the route will be invalidated by the less specific
-VRP.
-
-Because of this risk of accidentally or maliciously invalidating routes, VRPs
-that have address prefixes overlapping with resources of rejected CAs are
-called *unsafe VRPs*.
-
-In order to avoid these situations and instead fall back to an RPKI unknown
-state for such routes, Routinator allows to filter out these unsafe VRPs.
-This can be enabled via the ``--unsafe-vrps=reject`` command line option or
-setting ``unsafe-vrps=reject`` in the config file.
-
-By default, this filter is currently disabled but warnings are logged about
-unsafe VRPs. This allows to assess the operation impact of such a filter.
-Depending on this assessment, the default may change in future versions.
+Routinator calls VRPs whose prefixes overlap the resources of a rejected CA
+*unsafe VRPs*. By default, Routinator keeps these VRPs without logging or
+counting them as unsafe. Set ``unsafe-vrps = "warn"`` to monitor them, or
+``unsafe-vrps = "reject"`` to filter them out.
 
 One exception from this rule are CAs that have the full address space
 assigned, i.e., 0.0.0.0/0 and ::/0. Adding these to the filter would wipe out
@@ -1603,11 +1625,11 @@ the formatting of the objects published in the RPKI repository. However,
 because RPKI reuses existing technology, real-world applications produce
 objects that do not follow these strict requirements.
 
-As a consequence, a significant portion of the RPKI repository is actually
-invalid if the rules are followed. We therefore introduce two decoding modes:
+As a consequence, a significant portion of the RPKI repository used to be
+invalid if the rules are followed. We therefore introduced two decoding modes:
 strict and relaxed. Strict mode rejects any object that does not pass all
 checks laid out by the relevant RFCs. Relaxed mode ignores a number of these
-checks.
+checks. Nowadays nearly all objects follow the strict requirements.
 
 This memo documents the violations we encountered and are dealing with in
 relaxed decoding mode.

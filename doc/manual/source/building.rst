@@ -9,7 +9,8 @@ architecture where you can fulfil these requirements.
 Dependencies
 ------------
 
-To get started you need rsync because some RPKI repositories still use it as
+To get started you need rsync because some :term:`RPKI <Resource Public Key Infrastructure
+(RPKI)>` :term:`repositories <Repository>` still use it as
 its main means of distribution. Some of the cryptographic primitives used by
 Routinator require a C toolchain. Lastly, you need Rust because that’s the
 programming language that Routinator has been written in.
@@ -145,15 +146,13 @@ Routinator currently has the following features:
 ``socks`` —  *Enabled* by default
     Allow the configuration of a SOCKS proxy.
 ``ui``  —  *Enabled* by default
-    Download and build the the `routinator-ui
-    <https://crates.io/crates/routinator-ui>`_ crate to run the :doc:`user
+    Download and build the `routinator-ui
+    <https://crates.io/crates/routinator-ui>`__ crate to run the :doc:`user
     interface<user-interface>`.
 ``native-tls`` —  *Disabled* by default
-    Use the native TLS implementation of your system instead of `rustls
+    Use the native :term:`TLS <Transport Layer Security (TLS)>` implementation of your
+    system instead of `rustls
     <https://github.com/rustls/rustls>`_.
-``rta`` —  *Disabled* by default
-    Let Routinator validate :ref:`advanced-features:Resource Tagged
-    Attestations`.
 
 To disable the features that are enabled by default, use the
 ``--no-default-features`` option. You can then choose which features you want
@@ -177,7 +176,7 @@ Docker build args, e.g.
 Building the UI
 ---------------
 The UI is independent from Routinator, and lives in a separate repository, 
-namely `routinator-ui <https://github.com/NLnetLabs/routinator-ui/>`_. First 
+namely `routinator-ui <https://github.com/NLnetLabs/routinator-ui/>`__. First
 download the routinator-ui repository and build it. The routinator-ui is made 
 using React with TypeScript, and you need `Node and Yarn <https://nodejs.org/en/download>`_ 
 for this. Building it is as simple as running:
@@ -189,7 +188,8 @@ for this. Building it is as simple as running:
 
 This will install all the dependencies and build the final files, that you can 
 host on your webserver. In case you just want the latest build files, you can 
-find those on the GitHub releases page -- these will use ``/ui`` as path.
+find those on the GitHub releases page -- these will use ``/ui`` :term:`as path <AS path
+(AS_PATH)>`.
 
 Routinator by default ships with this UI that can be accessed on 
 http://localhost:8232/ui/. For most users this will be enough. The UI that 

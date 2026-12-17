@@ -1,19 +1,19 @@
 Logging
 =======
 
-To let you analyse the validated ROA payload (VRP) data set as well as its
+To let you analyse the :term:`validated ROA payload (VRP)` data set as well as its
 overall health, Routinator provides an extensive amount of information. The
 information regarding its own health is written to the configured log.
 
 All information about issues encountered during fetching and validating data
 is stored separately and can be retrieved through the status HTTP endpoints.
-It is collected per RRDP or rsync repository and publication point, rather
+It is collected per :term:`RRDP <RPKI Repository Delta Protocol (RRDP)>` or rsync
+:term:`repository` and :term:`publication point`, rather
 than as lines mixed in with the log, making it easier to see possible issues
 for repositories or publication points.
 
-If you rather prefer to have all information in one place, you can use the
-``--log-repository-issues`` command line option to request writing this data
-to the log as well.
+You can also log the repository log messages to syslog or a file. See the
+manual for how to set this up.
 
 Log levels are utilised to allow filtering this information for
 particular use cases.
@@ -32,9 +32,9 @@ warn
 
 info
       Information about events and data that could be considered abnormal but do
-      not influence the set of VRPs  produced. For example, when filtering of
-      :ref:`unsafe VRPs <data-processing:unsafe vrps>` is disabled, the unsafe
-      VRPs are logged with this level.
+      not influence the set of VRPs  produced. For
+      example, the ``warn`` policy logs individual
+      :ref:`unsafe VRPs <data-processing:unsafe vrps>` at this level.
 
 debug
       Information about the internal state of Routinator that may be useful for

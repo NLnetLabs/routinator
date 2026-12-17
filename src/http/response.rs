@@ -313,8 +313,11 @@ impl<'a> Iterator for EtagsIter<'a> {
         };
 
         // Find the end of the tag which is after the next DQUOTE.
-        let end = self.0[prefix_len..].find('"')? + prefix_len + 1;
-   
+        let end = {
+            let index = self.0[prefix_len..].find('"')?;
+            index + prefix_len + 1
+        };
+
         let res = &self.0[0..end];
 
         // Move past the second DQUOTE and any space.

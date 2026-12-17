@@ -1,13 +1,12 @@
 
-use std::error::Error;
 use std::{error, fmt, io};
 use std::collections::HashSet;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use log::{error, warn};
 use reqwest::StatusCode;
-use ring::digest;
 use rpki::{rrdp, uri};
+use rpki::crypto::digest;
 use rpki::rrdp::{DeltaInfo, NotificationFile, ProcessDelta, ProcessSnapshot};
 use uuid::Uuid;
 use crate::collector::rrdp::http::{LimitedDataRead, LimitedDataReadError};
@@ -15,6 +14,7 @@ use crate::error::{Failed, RunFailed};
 use crate::log::LogBookWriter;
 use crate::metrics::RrdpRepositoryMetrics;
 use crate::utils::archive::{ArchiveError, PublishError};
+use crate::utils::log::unroll_error;
 use super::archive::{
     AccessError, FallbackTime, RepositoryState, RrdpArchive,
     SnapshotRrdpArchive,
@@ -67,11 +67,7 @@ impl Notification {
                 response
             }
             Err(err) => {
-                if let Some(source) = err.source() {
-                    log.warn(format_args!("{err} ({source})"));
-                } else {
-                    log.warn(format_args!("{err}"));
-                }
+                log.warn(format_args!("{}", unroll_error(&err)));
                 *status = HttpStatus::Error;
                 return Err(Failed)
             }
@@ -118,7 +114,7 @@ impl Notification {
             ));
             return Err(Failed)
         }
-        content.sort_deltas();
+        content.sort_and_verify_deltas(Some(delta_list_limit));
         Ok(Notification { uri, content, etag, last_modified })
     }
 
@@ -456,7 +452,7 @@ impl<R> HashRead<R> {
     pub fn new(reader: R) -> Self {
         HashRead {
             reader,
-            context: digest::Context::new(&digest::SHA256)
+            context: digest::DigestAlgorithm::sha256().start(),
         }
     }
 

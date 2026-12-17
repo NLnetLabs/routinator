@@ -1,150 +1,70 @@
 Advanced Features
 =================
 
-Routinator offers several advanced features to let operators gain operational
-experience with some of the ongoing work in the Internet Engineering Task
-Force to improve and augment RPKI.
+This page covers specialised uses of :term:`RPKI <Resource Public Key Infrastructure
+(RPKI)>` data supported by Routinator:
+:term:`BGPsec router certificates <BGPsec router certificate>` and Resource Signed
+Checklists. These capabilities
+have different consumers and deployment requirements.
 
 .. note::
 
-    To manage ASPA, BGPsec or other RPKI objects, you can run Delegated RPKI
+    To manage :term:`ASPA <Autonomous System Provider Authorisation (ASPA)>`,
+    :term:`BGPsec` or other RPKI
+    objects, you can run Delegated RPKI
     with `Krill <https://krill.docs.nlnetlabs.nl/>`_. A growing number of
-    hosted RIR systems allow you to manage these objects as well. Check with
+    hosted :term:`RIR <Regional Internet Registry (RIR)>` systems allow you to manage
+    these objects as well. Check with
     your RIR to find out what is available.
 
 ASPA
 ----
 
-Autonomous System Provider Authorisation (ASPA), currently described in two
-Internet drafts in the IETF, applies the concepts of authenticated origins we
-know from ROAs to the propagation of routes. An ASPA is a digitally signed
-object through which the holder of an Autonomous System (AS) can authorise
-one or more other ASes as its upstream providers. When validated, an ASPA's
-content can be used for detection and mitigation of route leaks.
-
-You can let Routinator process ASPA objects and include them in the published
-dataset, as well as the metrics, using the :option:`--enable-aspa` option
-or by setting ``enable-aspa`` to True in the :doc:`configuration
-file<configuration>`. ASPA information will be exposed via RTR, as well as
-in the :term:`json` and :term:`jsonext` output formats, e.g.:
-
-.. code-block:: json
-
-    {
-        "metadata": {
-            "generated": 1681829067,
-            "generatedTime": "2023-04-18T14:44:27Z"
-        },
-        "roas": [{
-            "asn": "AS196615",
-            "prefix": "93.175.147.0/24",
-            "maxLength": 24,
-            "source": [{
-                "type": "roa",
-                "uri": "rsync://rpki.ripe.net/repository/DEFAULT/73/fe2d72-c2dd-46c1-9429-e66369649411/1/49sMtcwyAuAW2lVDSQBGhOHd9og.roa",
-                "validity": {
-                    "notBefore": "2023-01-01T08:44:47Z",
-                    "notAfter": "2024-07-01T00:00:00Z"
-                },
-                "chainValidity": {
-                    "notBefore": "2023-04-18T14:32:13Z",
-                    "notAfter": "2023-04-20T00:00:00Z"
-                },
-                "stale": "2023-04-20T00:00:00Z"
-            }]
-        }],
-        "routerKeys": [],
-        "aspas": [{
-          "customer": "AS64496",
-          "afi": "ipv6",
-          "providers": ["AS64499", "AS64511", "AS65551"],
-          "source": [{
-              "type": "aspa",
-              "uri": "rsync://acmecorp.example.net/0/AS64496.asa",
-              "tal": "ripe",
-              "validity": {
-                  "notBefore": "2023-04-13T07:21:24Z",
-                  "notAfter": "2024-04-11T07:26:24Z"
-              },
-              "chainValidity": {
-                  "notBefore": "2023-04-18T14:32:13Z",
-                  "notAfter": "2023-04-20T00:00:00Z"
-              },
-              "stale": "2023-04-20T00:00:00Z"
-            }]
-        }]
-    }
-
-.. seealso::
-
-    - `A Profile for Autonomous System Provider Authorization
-      <https://datatracker.ietf.org/doc/html/draft-ietf-sidrops-aspa-profile>`_
-    - `BGP AS_PATH Verification Based on Autonomous System Provider
-      Authorization (ASPA) Objects
-      <https://datatracker.ietf.org/doc/html/draft-ietf-sidrops-aspa-verification>`_
-    - `Manage ASPA objects with Krill
-      <https://krill.docs.nlnetlabs.nl/en/stable/manage-aspas.html>`_
-
-.. versionadded:: 0.13.0
+ASPA is covered on its own
+:doc:`page <aspa>`, including default processing,
+provider authorisations, output formats and requirements for consuming the data.
 
 BGPsec
 ------
 
-The goal of BGPsec, as described in :RFC:`8209`, is to provide full AS path
-validation. For this operators will need to publish BGPsec router keys in the
-RPKI. As there is currently very limited deployment, validating these objects
-with Routinator is not enabled by default.
+The goal of BGPsec, as described in :RFC:`8209`, is to provide full :term:`AS path
+<AS path (AS_PATH)>`
+validation. For this operators will need to publish :term:`BGPsec router keys <BGPsec
+router key>` in the
+RPKI. Routinator validates these
+objects by default from version 0.16.0;
+processing can be disabled with :option:`--disable-bgpsec`. Validating router
+certificates does not itself enable BGPsec on routers.
 
-You can let Routinator process router keys and include them in the published
-dataset, as well as the metrics, using the :option:`--enable-bgpsec` option
-or by setting ``enable-bgpsec`` to True in the :doc:`configuration
-file<configuration>`. BGPsec information will be exposed via RTR, as well as
-in the :term:`SLURM`, :term:`json` and :term:`jsonext` output formats, e.g.:
+Routinator makes validated router keys available over
+:term:`RTR <RPKI-to-Router (RPKI-RTR)>` and in the :term:`SLURM <Simplified Local Internet
+Number Resource Management with the RPKI (SLURM)>`,
+JSON and extended JSON output formats. The following excerpt from
+:term:`jsonext` shows the certificate from which a router key
+was obtained.
 
 .. code-block:: json
 
     {
-        "metadata": {
-            "generated": 1626853335,
-            "generatedTime": "2021-07-21T07:42:15Z"
-        },
-        "roas": [{
-            "asn": "AS196615",
-            "prefix": "93.175.147.0/24",
-            "maxLength": 24,
-            "source": [{
-                "type": "roa",
-                "uri": "rsync://rpki.ripe.net/repository/DEFAULT/73/fe2d72-c2dd-46c1-9429-e66369649411/1/49sMtcwyAuAW2lVDSQBGhOHd9og.roa",
-                "validity": {
-                    "notBefore": "2021-01-01T04:39:56Z",
-                    "notAfter": "2022-07-01T00:00:00Z"
-                },
-                "chainValidity": {
-                    "notBefore": "2021-05-06T12:51:30Z",
-                    "notAfter": "2021-05-08T00:00:00Z"
-                },
-                "stale": "2021-05-08T00:00:00Z"
-            }]
-        }],
         "routerKeys": [{
-            "asn": "AS64496",
-            "SKI": "E2F075EC50E9F2EFCED81D44491D25D42A298D89",
-            "routerPublicKey": "kwEwYHKoZIzj0CAtig5-QfEKpTtFgiqfiAFQg--LAQerAH2Mpp-GucoDAGBbhIqMFQYIKoZIzj0DAQcDQgAEgFcjQ_D33wNPsXxnAGb-mtZ7XQrVO9DQ6UlASh",
-            "source": [{
-                "type": "roa",
-                "uri": "rsync://acmecorp.example.net/rpki/RIPE-NLACMECORP/R0tgdREopjYdeyeI-wXUJQ4p786.cer",
-                "validity": {
-                    "notBefore": "2021-11-09T17:04:40Z",
-                    "notAfter": "2022-11-09T17:04:39Z"
-                },
-                "chainValidity": {
-                    "notBefore": "2022-01-16T14:45:51Z",
-                    "notAfter": "2021-01-18T00:00:00Z"
-                },
-                "stale": "2021-01-18T00:00:00Z"
-            }]
-        }],
-        "aspas": []
+          "asn": "AS211321",
+          "SKI": "17316903F0671229E8808BA8E8AB0105FA915A07",
+          "routerPublicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAET10FMBxP6P3r6aG_ICpfsktp7X6ylJIY8Kye6zkQhNOt0y-cRzYngH8MGzY3cXNvZ64z4CpZ22gf4teybGq8ow",
+          "source": [{
+            "type": "cer",
+            "tal": "ripe",
+            "uri": "rsync://testbed.krill.cloud/repo/local-testbed-child/0/ROUTER-00033979-17316903F0671229E8808BA8E8AB0105FA915A07.cer",
+            "validity": {
+              "notBefore": "2022-07-25T20:47:37Z",
+              "notAfter": "2023-07-24T20:52:37Z"
+            },
+            "chainValidity": {
+              "notBefore": "2022-07-25T20:47:37Z",
+              "notAfter": "2022-07-26T00:00:00Z"
+            },
+            "stale": "2022-07-26T00:00:00Z"
+          }]
+        }]
     }
 
 .. seealso::
@@ -159,48 +79,56 @@ in the :term:`SLURM`, :term:`json` and :term:`jsonext` output formats, e.g.:
 
 .. versionadded:: 0.11.0
 
-Resource Tagged Attestations
-----------------------------
+Resource Signed Checklists
+--------------------------
 
-Resource Tagged Attestations (RTAs) allow any arbitrary file to be signed
-‘with resources’ by one or more parties. The RTA object is a separate file
-that cryptographically connects the document with a set of resources. The
-receiver of the object can use Routinator to show these resources, and verify
-that it was created by their rightful holder(s).
+Resource Signed Checklists allow any arbitrary file to be signed
+‘with resources’. The :term:`RSC <RPKI Signed Checklist (RSC)>` object is a separate file
+that cryptographically connects the document hash(es) with a set of resources. 
+The receiver of the object can use Routinator to show these resources, and 
+verify that it was created by their rightful holder.
 
-One practical example where RTA could be valuable is to authorise a Bring
+One practical example where RSC could be valuable is
+to authorise a Bring
 Your Own IP (BYOIP) process, where you bring part or all of your publicly
 routable IPv4 or IPv6 address range from your on-premises network to a cloud
-provider. The document authorising BYOIP could be signed using RTA.
+provider. The document authorising BYOIP could be signed using RSC.
 
-RTA objects can be generated using Krill, the RPKI Certificate Authority
-software from NLnet Labs, and you can use the MyAPNIC hosted service. The
-objects can be validated using Routinator if it is built with RTA support,
-using the :ref:`features<building:enabling or disabling features>`
-functionality provided by Cargo:
-
-.. code-block:: text
-
-   cargo install --locked --features rta routinator
-
-You can now interactively validate an RTA signed object. If it is valid,
+RSC objects can be generated using e.g. the MyAPNIC
+hosted service. The
+objects can be validated using Routinator. If it is valid,
 Routinator will report the resources used to sign the object:
 
 .. code-block:: text
 
-    routinator rta acme-corp-byoip.rta
+    routinator rsc --document a.txt --document b.txt --signature my-rsc.sig
 
-    192.0.2.0/24
-    203.0.113.0/24
-    2001:db8::/48
+    Validation of these documents succeeded:
+    * a.txt
+    * b.txt
+
+    It was verified with an RSC with these resources:
+    * AS65536-65551
+    * AS64496
+    * 192.0.2.0/24
+    * 2001:DB8::/32
+
+If it is not valid, it will output that and exit with exit code 1:
+
+.. code-block:: text
+
+    routinator rsc --document test2.txt --signature my-sig.sig
+
+    Failed to match document to valid entry in the check list 'test2.txt'.
+
+    The documents listed on this RSC are:
+    f2ca1bb6c7e907d06dafe4687e579fce76b37e4e93b7605022da52e6ccc26fd2  test.txt
+
+    Please be aware that RSCs may be bound to a specific file name, and those file names are case sensitive.
 
 .. seealso::
 
-    - `A profile for Resource Tagged Attestations (RTAs)
-      <https://datatracker.ietf.org/doc/html/draft-ietf-sidrops-rpki-rta>`_
-    - `Moving RPKI Beyond Routing Security
-      <https://blog.nlnetlabs.nl/moving-rpki-beyond-routing-security/>`_
-    - `A proof-of-concept for constructing and validating RTAs
-      <https://github.com/APNIC-net/rpki-rta-demo>`_
+    - `A Profile for RPKI Signed Checklists (RSCs)
+      <https://www.rfc-editor.org/rfc/rfc9323.html>`_
 
-.. versionadded:: 0.8.0
+.. versionadded:: 0.16.0

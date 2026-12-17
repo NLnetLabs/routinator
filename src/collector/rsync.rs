@@ -27,11 +27,11 @@ use futures::{FutureExt, TryFutureExt};
 use futures::future::Either;
 use log::{debug, error, warn};
 use rpki::uri;
-use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::process::Command as AsyncCommand;
 use crate::config::Config;
 use crate::error::{Failed, Fatal};
-use crate::log::LogBookWriter;
+use crate::log::{LogBookWriter, Logger};
 use crate::metrics::{Metrics, RsyncModuleMetrics};
 use crate::utils::fatal;
 use crate::utils::sync::{Mutex, RwLock};
@@ -55,8 +55,11 @@ pub struct Collector {
     /// Whether to filter dubious authorities in rsync URIs.
     filter_dubious: bool,
 
-    /// Whether to log issues also to the process log?
-    log_repository_issues: bool,
+    /// The logger to use for repository issues (if any)
+    repository_logger: Option<Arc<Logger>>,
+
+    /// The maximum level we want to log repository messages for
+    max_repository_level: log::LevelFilter,
 }
  
 
@@ -98,7 +101,10 @@ impl Collector {
     /// Creates a new rsync collector.
     ///
     /// If use of rsync is disabled via the config, returns `Ok(None)`.
-    pub fn new(config: &Config) -> Result<Option<Self>, Failed> {
+    pub fn new(
+        config: &Config,
+        repository_logger: Option<&Arc<Logger>>,
+    ) -> Result<Option<Self>, Failed> {
         if config.disable_rsync {
             Ok(None)
         }
@@ -109,7 +115,8 @@ impl Collector {
                 ),
                 command: Some(RsyncCommand::new(config)?),
                 filter_dubious: !config.allow_dubious_hosts,
-                log_repository_issues: config.log_repository_issues,
+                repository_logger: repository_logger.cloned(),
+                max_repository_level: config.repository_log_level
             }))
         }
     }
@@ -290,9 +297,11 @@ impl<'a> Run<'a> {
         }
 
         let mut log = LogBookWriter::new(
-            self.collector.log_repository_issues.then(|| {
+            self.collector.repository_logger.is_some().then(|| {
                 format!("rsync {}: ", module)
-            })
+            }),
+            self.collector.repository_logger.clone(),
+            self.collector.max_repository_level,
         );
 
         // Check if the module name is dubious. If so, skip updating.
@@ -442,6 +451,8 @@ impl<'a> Run<'a> {
 
 //------------ RsyncCommand --------------------------------------------------
 
+const RSYNC_SIZE_LIMIT: u64 = 64 * 1024 * 1024;
+
 /// The command to run rsync.
 #[derive(Debug)]
 struct RsyncCommand {
@@ -487,7 +498,7 @@ impl RsyncCommand {
         let args = match config.rsync_args {
             Some(ref args) => {
                 for arg in args {
-                    if arg == "-e" || arg == "--rsh" {
+                    if arg == "-e" || arg.starts_with("--rsh") {
                         error!("illegal rsync argument {arg}");
                         return Err(Failed);
                     }
@@ -498,6 +509,7 @@ impl RsyncCommand {
                 let mut args = Vec::new();
                 args.push("--no-motd".into());
                 args.push("-z".into());
+                args.push("--exclude=.*".into());
                 let has_contimeout =
                    output.stdout.windows(12)
                    .any(|window| window == b"--contimeout");
@@ -724,7 +736,8 @@ impl RsyncCommand {
         target: &mut LogBookWriter,
         level: log::Level,
     ) -> Result<(), io::Error> {
-        let Some(mut pipe) = pipe else { return Ok(()) };
+        let Some(pipe) = pipe else { return Ok(()) };
+        let mut pipe = pipe.take(RSYNC_SIZE_LIMIT);
         let mut line = Vec::new();
         while pipe.read_until(b'\n', &mut line).await? != 0 {
             let mut len = line.len();
@@ -739,7 +752,7 @@ impl RsyncCommand {
             }
 
             if len > 0 {
-                target.log(level, format_args!("{}",
+                target.log(log::Level::Info, level, format_args!("{}",
                     String::from_utf8_lossy(&line[..len])
                 ));
             }

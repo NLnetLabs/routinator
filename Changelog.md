@@ -8,9 +8,204 @@ New
 
 Improvements
 
+* Added `--exclude=.*` to the default rsync commands so dot files and
+  directories don’t get synced. ([#1188], suggested by Job Snijders)
+
 Bug fixes
 
+* Avoid panic when joining object paths from manifest file names.
+  ([#1186], reported by UCSB PLSE.)
+
 Other changes
+
+[#1186]: https://github.com/NLnetLabs/routinator/pull/1186
+[#1188]: https://github.com/NLnetLabs/routinator/pull/1188
+
+
+## 0.16.2 ‘A Quiet Street Where Old Ghosts Meet’
+
+Released 2026-11-23.
+
+Security fixes
+
+* Fixed an issue where Routinator runs out of memory and crashes if an
+  rsync server sends an excessive amount of diagnostic output. ([#1171])
+
+  This issue was assigned [CVE-2026-119068].
+* Fixed an issue where Routinator may keep some data from a rejected
+  publication point when falling back to the stored version that
+  publication point. ([#1170])
+
+  This issue was assigned [CVE-2026-119069].
+
+[#1170]: https://github.com/NLnetLabs/routinator/pull/1170
+[#1171]: https://github.com/NLnetLabs/routinator/pull/1171
+[CVE-2026-119068]: https://www.nlnetlabs.nl/downloads/krill/CVE-2026-119068.txt
+[CVE-2026-119069]: https://www.nlnetlabs.nl/downloads/krill/CVE-2026-119069.txt
+
+
+## 0.16.1 ‘You Cry, You Learn’
+
+Released 2026-11-09.
+
+Bug fixes
+
+* Fixed a crash on start if TLS is enabled for the HTTP or RTR servers.
+  ([#1162], [#1163])
+
+[#1162]: https://github.com/NLnetLabs/routinator/pull/1162
+[#1163]: https://github.com/NLnetLabs/routinator/pull/1163
+
+
+## 0.16.0 ‘Full of Grace’
+
+Released 2026-11-06.
+
+Bug fixes
+
+* Added a forgotten change in the status API output format. ([#1155])
+
+Other changes
+
+* Updated the bundled Routinator UI to release [0.5.2][ui-0.5.2]
+  ([#1156])
+
+[#1155]: https://github.com/NLnetLabs/routinator/pull/1155
+[#1156]: https://github.com/NLnetLabs/routinator/pull/1156
+[ui-0.5.2]: https://github.com/NLnetLabs/routinator-ui/releases/tag/v0.5.0
+
+
+## 0.16.0-rc1
+
+Released 2026-10-29.
+
+Breaking changes
+
+* Enabled ASPA and BGPsec by default. The command line options `--enable-aspa`
+  and `--enable-bgpsec` have been replaced with `--disable-aspa` and
+  `--disable-bgpsec`, respectively. ([#1112])
+* Enabled strict validataion mode is by default. The command line option
+  `--strict` has been replaced with `--relaxed`. ([#1112])
+* Added the ability to separately configure if and where repository issues
+  get logged via the new `repository-log-level`, `repository-log` and
+  friends. The previous `log-repository-issues` was removed in favour of
+  this new scheme.
+
+  This also slightly changes the JSON produced by the `/status` endpoint.
+  ([#1088])
+* Limited the value of the `refresh` option to a week to avoid integer
+  overflows. ([#1144])
+
+New
+
+* Added support for Resource Signed Checklists (RSC, [RFC 9323]).
+  ([#1077])
+* Added support for SLURM v2 which adds filtering and adding ASPA
+  assertions. ([#1106])
+
+Improvements
+
+* Reject any rsync argument starting with `--rsh`. ([#1150])
+* Reject a `history-size` of 0. ([#1151])
+
+Bug fixes
+
+* Correctly merge ASPAs with an AS0-only provider list. ([#1143])
+* Fixed a bug where setting max-object-size to 0 to indicate no limit is
+  interpreted as a limit of 0 when downloading HTTP TA certificates.
+  ([#1122])
+* Limited the timing values sent by the RTR server to the range defined in
+  RFC 8210. ([#1124])
+* Fixed a panic when both `refresh` and `rrdp-fallback-time` are set to 0.
+  ([#1128])
+* Reject a value of 0 for `validation-threads` which doesn’t make sense
+  and also causes a crash. ([#1127])
+
+Other changes
+
+* Updated the bundled Routinator UI to release [0.5.1][ui-0.5.1]:
+  * Add screen when Routinator is not initialised yet.
+  * Don't show a white page when a network or CORS failure occurs.
+  * Add ASPA to the metrics.
+  * Add repository log messages to UI.
+
+[#1077]: https://github.com/NLnetLabs/routinator/pull/1077
+[#1088]: https://github.com/NLnetLabs/routinator/pull/1088
+[#1106]: https://github.com/NLnetLabs/routinator/pull/1106
+[#1112]: https://github.com/NLnetLabs/routinator/pull/1112
+[#1122]: https://github.com/NLnetLabs/routinator/pull/1122
+[#1124]: https://github.com/NLnetLabs/routinator/pull/1124
+[#1127]: https://github.com/NLnetLabs/routinator/pull/1127
+[#1128]: https://github.com/NLnetLabs/routinator/pull/1128
+[#1143]: https://github.com/NLnetLabs/routinator/pull/1143
+[#1144]: https://github.com/NLnetLabs/routinator/pull/1144
+[#1150]: https://github.com/NLnetLabs/routinator/pull/1150
+[#1151]: https://github.com/NLnetLabs/routinator/pull/1151
+[ui-0.5.1]: https://github.com/NLnetLabs/routinator-ui/releases/tag/v0.5.0
+[RFC 9323]: https://tools.ietf.org/html/rfc9323
+
+
+## 0.15.3 ‘Until It Ends, There Is No End’
+
+Released 2026-10-26.
+
+Security fixes
+
+* Switched to always caching CRL serial numbers to avoid a potential
+  resource exhaustion through re-decoding the list over and over.
+  ([#1130])
+* Output individual payload items to HTTP clients or disk instead of
+  building the whole set in memory first. ([#1131])
+* Avoid stack overflow when releasing a payload set by implementing a
+  non-recursive `Drop` for `PayloadInfo`. ([#1132])
+* Added a timer to the HTTP/1 connection establishment to prevent
+  indefinite task blocking in the HTTP server. ([#1133])
+* Added a way to deal with manifest file names clashing with directory
+  names of publication points by ignoring the colliding publication point.
+  ([#1134])
+* A fetched TA certificate is now only stored if it is found to be valid.
+  This avoids overwriting the last known good certificate. ([#1135])
+* Added a check to the RRDP collector that the list of deltas is
+  consecutive rather than happily processing non-consecutive lists.
+  ([#1139])
+* Updated rpki-rs to 0.20.0. This version also includes a number of security
+  fixes. See its [release notes][rpki-rs] for more information.
+
+Improvements
+
+* Move the stored RRDP archive to a temporary place before updating to
+  avoid a partially updated state if processing aborts. ([#1136])
+* Added a check that the authority key identifier of a CRL matches the
+  subject key identifier of the issuing CA certificate. ([#1140])
+
+Bug fixes
+
+* Skip publication points that have never succeeded during dump.
+  Previously, such a publication point would lead to a crash. ([#1137])
+* Reject CRLs that have a thisUpdate field in the future. ([#1138])
+
+Dependencies
+
+* Updated WebPKI roots to latest version.
+
+Acknowledgements
+
+* We would like to thank Qifan Zhang, Palo Alto Networks, as well as
+  Xin Wang and Jiajia Liu, Northwestern Polytechnical University for
+  reporting these issues.
+
+[#1130]: https://github.com/NLnetLabs/routinator/pull/1130
+[#1131]: https://github.com/NLnetLabs/routinator/pull/1131
+[#1132]: https://github.com/NLnetLabs/routinator/pull/1132
+[#1133]: https://github.com/NLnetLabs/routinator/pull/1133
+[#1134]: https://github.com/NLnetLabs/routinator/pull/1134
+[#1135]: https://github.com/NLnetLabs/routinator/pull/1135
+[#1136]: https://github.com/NLnetLabs/routinator/pull/1136
+[#1137]: https://github.com/NLnetLabs/routinator/pull/1137
+[#1138]: https://github.com/NLnetLabs/routinator/pull/1138
+[#1139]: https://github.com/NLnetLabs/routinator/pull/1139
+[#1140]: https://github.com/NLnetLabs/routinator/pull/1140
+[rpki-rs]: https://github.com/NLnetLabs/rpki-rs/releases/tag/v0.20.0
 
 
 ## 0.15.2 ‘Irgendwas ist immer’

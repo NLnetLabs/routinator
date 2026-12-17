@@ -1,11 +1,3 @@
-.. Important:: **With Routinator 0.12.0 and newer, initialisation to accept 
-               the ARIN Relying Party Agreement (RPA) is no longer 
-               required.** The RPA `has been updated 
-               <https://www.arin.net/announcements/20220929/>`_ to allow the 
-               ARIN TAL to be embedded in Relying Party software. By 
-               default, Routinator is now set up to fetch and validate all 
-               RPKI data needed for production environments.
-
 Configuration
 =============
 
@@ -38,7 +30,8 @@ following pre-configured options:
    rtr-listen = ["127.0.0.1:3323"]
    http-listen = ["127.0.0.1:8323"]
 
-For security reasons the HTTP and RTR server will only listen on localhost,
+For security reasons the HTTP and :term:`RTR <RPKI-to-Router (RPKI-RTR)>` server will only
+listen on localhost,
 so you will have to change these values to make them accessible to other
 devices on your network.
 
@@ -55,12 +48,12 @@ with in addition to the settings in the config file, you can check with the
 This output will also provide you with the correct syntax in case you want to
 make changes.
 
-.. Important:: Once you have started Routinator as a system service you 
-               should not invoke :doc:`interactive<interactive>` validation 
+.. Important:: Once you have started Routinator as a system service you
+               should not invoke :doc:`interactive<interactive>` validation
                runs from the command line using ``routinator vrps``. If there
-               is specific information you would like to have from 
-               Routinator, you should retrieve it via the 
-               :doc:`user interface<user-interface>` or one of the 
+               is specific information you would like to have from
+               Routinator, you should retrieve it via the
+               :doc:`user interface<user-interface>` or one of the
                :doc:`HTTP endpoints<http-service>`.
 
 Setup When Built with Cargo
@@ -86,7 +79,7 @@ You can specify the location of the RPKI cache directory using the
 default location :file:`$HOME/.rpki-cache/repository`. The :doc:`HTTP
 service<http-service>` and :doc:`RTR service<rtr-service>` must be started
 explicitly using the command line options :option:`--http` and
-:option:`--rtr`, respectively, or via the configuration file. 
+:option:`--rtr`, respectively, or via the configuration file.
 
 You can view the default settings Routinator runs with using:
 
@@ -105,8 +98,8 @@ own:
       dirty = false
       disable-rrdp = false
       disable-rsync = false
-      enable-aspa = false
-      enable-bgpsec = false
+      enable-aspa = true
+      enable-bgpsec = true
       exceptions = []
       expire = 7200
       history-size = 10
@@ -123,7 +116,7 @@ own:
       rrdp-max-delta-count = 100
       rrdp-proxies = []
       rrdp-root-certs = []
-      rrdp-timeout = 300
+      rrdp-timeout = 600
       rsync-command = "rsync"
       rsync-timeout = 300
       rtr-client-metrics = false
@@ -131,7 +124,7 @@ own:
       rtr-tcp-keepalive = 60
       rtr-tls-listen = []
       stale = "reject"
-      strict = false
+      strict = true
       syslog-facility = "daemon"
       systemd-listen = false
       unknown-objects = "warn"
@@ -141,16 +134,19 @@ own:
 Trust Anchor Locators
 ---------------------
 
-Fetching data is done by connecting to the :term:`Trust Anchor Locators
-(TALs) <Trust Anchor Locator (TAL)>` of the five Regional Internet Registries
-(RIRs): AFRINIC, APNIC, ARIN, LACNIC and RIPE NCC. TALs provide hints for
-the trust anchor certificates to be used both to discover and validate all
-RPKI content. **By default, Routinator will be set up for use in production
-environments and run with the production TALs of the five RIRs.**
+Fetching data is done by connecting to the Trust Anchor Locators (TALs) of the
+five :term:`Regional Internet Registries <Regional Internet Registry (RIR)>`
+(RIRs): AFRINIC, APNIC, ARIN, LACNIC and RIPE NCC. TALs provide hints for the
+:term:`trust anchor <Trust Anchor (TA)>` certificates to be used both to
+discover and validate all RPKI content. By default, Routinator will be set up
+for use in production environments and run with the production TALs of the five
+RIRs.
 
-Some RIRs and third parties also provide separate TALs for testing purposes,
+Some RIRs and third parties also provide
+separate TALs for testing purposes,
 allowing operators to gain experience with using RPKI in a safe environment.
-Both the production and testbed TALs are bundled with Routinator and can be
+Both the production and testbed TALs are bundled with
+Routinator and can be
 enabled and disabled using command line and configuration file options.
 
 Run the following command to list all available TALs:
@@ -158,11 +154,11 @@ Run the following command to list all available TALs:
 .. code-block:: text
 
     routinator --tal=list
-    
+
 This displays the following overview:
-    
+
 .. code-block:: text
-    
+
       .---- RIR TALs
       |  .- RIR test TALs
       V  V
@@ -177,7 +173,8 @@ This displays the following overview:
          X   ripe-pilot          RIPE NCC RPKI Test Environment
              nlnetlabs-testbed   NLnet Labs RPKI Testbed
 
-You can influence which TALs Routinator uses with the :option:`--tal` option,
+You can influence which TALs Routinator uses with the
+:option:`--tal` option,
 which can be combined with the :option:`--no-rir-tals` option to leave out
 all RIR production TALs, as well as the :option:`--extra-tals-dir` option to
 specify a directory containing extra TALs to use.
@@ -196,7 +193,8 @@ fetch data from the ARIN Operational Test and Evaluation Environment, run:
 
     routinator --no-rir-tals --tal=arin-ote
 
-Lastly, if you would like to use a TAL that isn't bundled with Routinator you
+Lastly, if you would like to use a TAL that isn't
+bundled with Routinator you
 can place it in a directory of your choice, for example
 :file:`/var/lib/routinator/tals`, and refer to it by running:
 
@@ -205,25 +203,19 @@ can place it in a directory of your choice, for example
     routinator --extra-tals-dir="/var/lib/routinator/tals"
 
 Routinator will use all files in this directory with an extension of *.tal*
-as TALs. These files need to be in the format described by :rfc:`8630`. Note
-that Routinator will use all TALs provided. That means that if a TAL in this
-directory is one of the bundled TALs, then these resources will be validated
+as TALs. These files need to be in the format
+described by :rfc:`8630`. Note
+that Routinator will use all TALs provided. That
+means that if a TAL in this
+directory is one of the bundled TALs, then these
+resources will be validated
 twice.
-
-.. versionadded:: 0.9.0
-   :option:`--list-tals`, :option:`--rir-tals`, :option:`--rir-test-tals`, 
-   :option:`--tal` and :option:`--skip-tal`
-.. deprecated:: 0.9.0
-   ``--decline-arin-rpa``, use :option:`--skip-tal` instead
-.. versionadded:: 0.12.0
-   :option:`--extra-tals-dir`
-.. deprecated:: 0.12.0
-   The ``init`` subcommand, :option:`--list-tals`
 
 Using Tmpfs for the RPKI Cache
 ------------------------------
 
-The full RPKI data set consists of hundreds of thousands of small files. This
+The full RPKI data set consists of
+hundreds of thousands of small files. This
 causes a considerable amount of disk I/O with each validation run. If this is
 undesirable in your setup, you can choose to store the cache in volatile
 memory using the `tmpfs file system
@@ -243,14 +235,17 @@ usage<installation:Inode Usage>`:
 
 *Tmpfs* will behave just like a regular disk, so if it runs out of space
 Routinator will do a clean crash, stopping validation, the API, HTTP server
-and most importantly the RTR server, ensuring that no stale data will be
-served to your routers. 
+and most importantly the RTR server, ensuring that no
+stale data will be
+served to your routers.
 
 Also keep in mind that every time you restart the machine, the contents of
 the *tmpfs* file system will be lost. This means that Routinator will have to
 rebuild its cache from scratch. This is not a problem, other than it having
 to download several hundred megabytes of data, which usually takes about ten
-minutes to complete. During this time all services will be unavailable.
+minutes to complete. Once the HTTP server is listening, ``/version`` can
+already respond. Payload endpoints such as ``/json`` return HTTP 503
+(Service Unavailable) until the first validated dataset is available.
 
 Note that your routers should be configured to have a secondary relying party
 instance available at all times.
@@ -262,7 +257,7 @@ You should verify if Routinator has been configured correctly and your
 firewall allows the required outbound connections on ports 443 and 873. From
 a cold start, it will take ten to fifteen minutes to do the first validation
 run that builds up the validated cache. Subsequent runs will be much faster,
-because only the changes between the repositories and the validated cache
+because only the changes between the :term:`repositories <Repository>` and the validated cache
 need to be processed.
 
 If you have installed Routinator from a package and run it as a service, you
@@ -278,14 +273,15 @@ And check the logs using:
 
    sudo journalctl --unit=routinator
 
-.. Important:: Because it is expected that the state of the entire RPKI is not 
+.. Important:: Because it is expected that the state of the entire RPKI is not
                perfect at all times, you may see several warnings about objects
                that are either stale or failed cryptographic verification, or
-               repositories that are temporarily unavailable. 
+               repositories that are temporarily unavailable.
 
 If you have built Routinator using Cargo it is recommended to perform an
-initial test run. You can do this by having Routinator print a validated ROA
-payload (VRP) list with the :subcmd:`vrps` subcommand, and using :option:`-v`
+initial test run. You can do this by having Routinator print a :term:`validated ROA
+payload (VRP) <Validated ROA Payload (VRP)>` list with the :subcmd:`vrps` subcommand, and
+using :option:`-v`
 twice to increase the :doc:`log level<logging>` to *debug*:
 
 .. code-block:: bash
@@ -294,7 +290,8 @@ twice to increase the :doc:`log level<logging>` to *debug*:
 
 Now, you can see how Routinator connects to the RPKI trust anchors, downloads
 the the contents of the repositories to your machine, verifies it and
-produces a list of VRPs in the default CSV format to standard output. 
+produces a list of VRPs in the default CSV format to
+standard output.
 
 .. code-block:: text
 
