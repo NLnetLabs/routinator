@@ -78,12 +78,21 @@ impl WriteBuffer {
         mem::take(&mut self.borrow_buf())
     }
 
-    fn write_all(&self, target: &mut impl io::Write) -> Result<(), io::Error> {
+    fn write_frame(
+        &self, target: &mut impl io::Write
+    ) -> Result<(), io::Error> {
         let mut buf = self.borrow_buf();
         if buf.len() >= self.frame_size {
             target.write_all(&buf)?;
             buf.clear();
         }
+        Ok(())
+    }
+
+    fn write_all(&self, target: &mut impl io::Write) -> Result<(), io::Error> {
+        let mut buf = self.borrow_buf();
+        target.write_all(&buf)?;
+        buf.clear();
         Ok(())
     }
 }
@@ -111,7 +120,7 @@ where
         let fut = unsafe { Pin::new_unchecked(&mut fut) };
         match fut.poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Pending => {
-                buf.write_all(target)?;
+                buf.write_frame(target)?;
             }
             Poll::Ready(()) => {
                 buf.write_all(target)?;
