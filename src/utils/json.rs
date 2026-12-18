@@ -1,6 +1,6 @@
 //! Building JSON on the fly.
 
-use std::fmt;
+use std::{fmt, io};
 use crate::utils::stream::{WriteBuffer, write_buffered};
 
 
@@ -20,16 +20,40 @@ impl JsonBuilder<'static> {
         op: F
     ) -> Vec<u8> {
         let mut target = Vec::new();
-        write_buffered(&mut target, |target| {
+        write_buffered(&mut target, async |mut target| {
             JsonBuilder {
                 target: &mut target, indent: 0, empty: true
             }.array_object(op);
-        });
+        }).expect("failed to write to vec");
         target
+    }
+
+    pub fn write<W: io::Write, F: AsyncFnOnce(&mut JsonBuilder)>(
+        target: &mut W, op: F
+    ) -> Result<(), io::Error>
+    {
+        write_buffered(target, async |mut target| {
+            JsonBuilder {
+                target: &mut target, indent: 0, empty: true
+            }.array_object_async(op).await;
+        })
+    }
+
+    pub async fn stream<F: AsyncFnOnce(&mut JsonBuilder)>(
+        mut target: WriteBuffer,
+        op: F
+    ) {
+        JsonBuilder {
+            target: &mut target, indent: 0, empty: true
+        }.array_object_async(op).await
     }
 }
 
-impl JsonBuilder<'_> {
+impl<'a> JsonBuilder<'a> {
+    pub fn new(target: &'a mut WriteBuffer) -> Self {
+        Self { target, indent: 0, empty: true }
+    }
+
     pub fn member_object<F: FnOnce(&mut JsonBuilder)>(
         &mut self, key: impl fmt::Display, op: F
     ) {
@@ -40,9 +64,9 @@ impl JsonBuilder<'_> {
             indent: self.indent + 1,
             empty: true
         });
-        self.target.push('\n');
+        self.target.write_str("\n");
         self.append_indent();
-        self.target.push('}');
+        self.target.write_str("}");
     }
 
     pub fn member_array<F: FnOnce(&mut JsonBuilder)>(
@@ -55,18 +79,16 @@ impl JsonBuilder<'_> {
             indent: self.indent + 1,
             empty: true
         });
-        self.target.push('\n');
+        self.target.write_str("\n");
         self.append_indent();
-        self.target.push(']');
+        self.target.write_str("]");
     }
 
     pub fn member_str(
         &mut self, key: impl fmt::Display, value: impl fmt::Display
     ) {
         self.append_key(key);
-        self.target.push('"');
-        write!(self.target, "{}", json_str(value));
-        self.target.push('"');
+        write!(self.target, "\"{}\"", json_str(value));
     }
 
     pub fn member_raw(
@@ -85,9 +107,9 @@ impl JsonBuilder<'_> {
             indent: self.indent + 1,
             empty: true
         });
-        self.target.push('\n');
+        self.target.write_str("\n");
         self.append_indent();
-        self.target.push('}');
+        self.target.write_str("}");
     }
 
     pub fn array_array<F: FnOnce(&mut JsonBuilder)>(&mut self, op: F) {
@@ -99,17 +121,15 @@ impl JsonBuilder<'_> {
             indent: self.indent + 1,
             empty: true
         });
-        self.target.push('\n');
+        self.target.write_str("\n");
         self.append_indent();
-        self.target.push(']');
+        self.target.write_str("]");
     }
 
     pub fn array_str(&mut self, value: impl fmt::Display) {
         self.append_array_head();
         self.append_indent();
-        self.target.push('"');
-        write!(self.target, "{}", json_str(value));
-        self.target.push('"');
+        write!(self.target, "\"{}\"", json_str(value));
     }
 
     pub fn array_raw(&mut self, value: impl fmt::Display) {
@@ -126,9 +146,7 @@ impl JsonBuilder<'_> {
             self.target.write_str(",\n");
         }
         self.append_indent();
-        self.target.push('"');
-        write!(self.target, "{}", json_str(key));
-        self.target.push('"');
+        write!(self.target, "\"{}\"", json_str(key));
         self.target.write_str(": ");
     }
 
@@ -148,6 +166,73 @@ impl JsonBuilder<'_> {
     }
 }
 
+impl JsonBuilder<'_> {
+    pub async fn member_object_async<F: AsyncFnOnce(&mut JsonBuilder)>(
+        &mut self, key: impl fmt::Display, op: F
+    ) {
+        self.append_key(key);
+        self.target.write_str("{\n");
+        op(&mut JsonBuilder {
+            target: self.target,
+            indent: self.indent + 1,
+            empty: true
+        }).await;
+        self.target.write_str("\n");
+        self.append_indent();
+        self.target.write_str("}");
+    }
+
+    pub async fn member_array_async<F: AsyncFnOnce(&mut JsonBuilder)>(
+        &mut self, key: impl fmt::Display, op: F
+    ) {
+        self.append_key(key);
+        self.target.write_str("[\n");
+        op(&mut JsonBuilder {
+            target: self.target,
+            indent: self.indent + 1,
+            empty: true
+        }).await;
+        self.target.write_str("\n");
+        self.append_indent();
+        self.target.write_str("]");
+    }
+
+    pub async fn array_object_async<F: AsyncFnOnce(&mut JsonBuilder)>(
+        &mut self, op: F
+    ) {
+        self.append_array_head();
+        self.append_indent();
+        self.target.write_str("{\n");
+        op(&mut JsonBuilder {
+            target: self.target,
+            indent: self.indent + 1,
+            empty: true
+        }).await;
+        self.target.write_str("\n");
+        self.append_indent();
+        self.target.write_str("}");
+    }
+
+    pub async fn array_array_async<F: AsyncFnOnce(&mut JsonBuilder)>(
+        &mut self, op: F
+    ) {
+        self.append_array_head();
+        self.append_indent();
+        self.target.write_str("[\n");
+        op(&mut JsonBuilder {
+            target: self.target,
+            indent: self.indent + 1,
+            empty: true
+        }).await;
+        self.target.write_str("\n");
+        self.append_indent();
+        self.target.write_str("]");
+    }
+    
+    pub async fn flush_buf(&mut self) {
+        self.target.flush_buf().await;
+    }
+}
 
 //------------ json_str -----------------------------------------------------
 

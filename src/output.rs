@@ -1,33 +1,22 @@
 //! Output of validated RPKI payload.
 
-#![allow(unused)] // XXX TODO
-
-use std::{error, fmt, fs, io, mem};
-use std::future::Future;
-use std::io::Write;
-use std::pin::Pin;
+use std::{error, fmt, io};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
-use bytes::Bytes;
 use chrono::Utc;
 use chrono::format::{Item, Numeric, Pad};
-use log::{error, info};
+use log::error;
 use rpki::resources::{Asn, Prefix};
 use rpki::resources::addr::ParsePrefixError;
 use rpki::rtr::payload::{Aspa, RouteOrigin, RouterKey};
 use rpki::util::base64;
-use tokio::sync::mpsc;
 use crate::config::Config;
 use crate::error::Failed;
 use crate::http::ContentType;
-use crate::payload::{
-    PayloadInfo, PayloadSnapshot, SnapshotArcAspaIter, 
-    SnapshotArcOriginIter, SnapshotArcRouterKeyIter
-};
+use crate::payload::{PayloadInfo, PayloadSnapshot};
 use crate::metrics::Metrics;
 use crate::utils::date::format_iso_date;
-use crate::utils::json::json_str;
+use crate::utils::json::JsonBuilder;
 use crate::utils::stream::{WriteBuffer, write_buffered};
 
 
@@ -478,32 +467,26 @@ impl Output {
     ) {
         use self::OutputFormat::*;
 
-        let snapshot = &snapshot;
-        let metrics = &metrics;
-        let target = &mut target;
-
         match format {
-            Csv => self.csv(snapshot, target).await,
-            CompatCsv => self.compat_csv(snapshot, target).await,
-            ExtendedCsv => self.extended_csv(snapshot, target).await,
-            Json => self.json(snapshot, metrics, target).await,
+            Csv => self.csv(&snapshot, &mut target).await,
+            CompatCsv => self.compat_csv(&snapshot, &mut target).await,
+            ExtendedCsv => self.extended_csv(&snapshot, &mut target).await,
+            Json => self.json(&snapshot, &metrics, target).await,
             ExtendedJson => {
-                self.extended_json(snapshot, metrics, target).await
+                self.extended_json(&snapshot, &metrics, target).await
             }
-            Slurm => self.slurm(snapshot, target).await,
-            Slurm2 => self.slurm2(snapshot, target).await,
-            Openbgpd => self.openbgpd(snapshot, target).await,
-            Bird1 => self.bird1(snapshot, target).await,
-            Bird2 => self.bird2(snapshot, target).await,
-            Rpsl => self.rpsl(snapshot, target).await,
-            Summary => self.summary(metrics, target),
+            Slurm => self.slurm(&snapshot, target).await,
+            Slurm2 => self.slurm2(&snapshot, target).await,
+            Openbgpd => self.openbgpd(&snapshot, &mut target).await,
+            Bird1 => self.bird1(&snapshot, &mut target).await,
+            Bird2 => self.bird2(&snapshot, &mut target).await,
+            Rpsl => self.rpsl(&snapshot, &mut target).await,
+            Summary => self.summary(&metrics, &mut target),
             None => { }
         }
     }
 
-    async fn csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
-    ) {
+    async fn csv(self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer) {
         writeln!(target, "ASN,IP Prefix,Max Length,Trust Anchor");
         if self.route_origins {
             for (origin, info) in self.origins(snapshot) {
@@ -519,7 +502,7 @@ impl Output {
     }
 
     async fn compat_csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         writeln!(
             target, "\"ASN\",\"IP Prefix\",\"Max Length\",\"Trust Anchor\""
@@ -538,7 +521,7 @@ impl Output {
     }
 
     async fn extended_csv(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         const TIME_ITEMS: &[Item<'static>] = &[
             Item::Numeric(Numeric::Year, Pad::Zero),
@@ -585,449 +568,348 @@ impl Output {
 
     async fn json(
         self, snapshot: &PayloadSnapshot, metrics: &Metrics,
-        mut target: &mut WriteBuffer,
+        target: WriteBuffer,
     ) {
-        // Header
-        write!(target,
-            "{{\
-            \n  \"metadata\": {{\
-            \n    \"generated\": {},\
-            \n    \"generatedTime\": \"{}\"\
-            \n  }}",
-            metrics.time.timestamp(),
-            format_iso_date(metrics.time)
-        );
-
-        // Origins
-        if self.route_origins {
-            let mut first = true;
-            for (origin, info) in self.origins(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target,
-                        ",\
-                        \n  \"roas\": ["
-                    );    
-                }
-                else {
-                    writeln!(target, ",")
-                }
-
-                write!(target,
-                    "    {{ \"asn\": \"{}\", \"prefix\": \"{}/{}\", \
-                    \"maxLength\": {}, \"ta\": \"{}\" }}",
-                    origin.asn,
-                    origin.prefix.addr(), origin.prefix.prefix_len(),
-                    origin.prefix.resolved_max_len(),
-                    info.tal_name().unwrap_or("N/A"),
+        JsonBuilder::stream(target, async move |target| {
+            // Header
+            target.member_object("metadata", |target| {
+                target.member_raw(
+                    "generated", metrics.time.timestamp()
                 );
-                target.flush_buf().await;
-            }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
-
-        // Router keys
-        //
-        if self.router_keys {
-            let mut first = true;
-            for (key, info) in self.router_keys(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target,
-                        ",\
-                        \n  \"routerKeys\": ["
-                    );    
-                }
-                else {
-                    writeln!(target, ",")
-                }
-
-                write!(target,
-                    "    {{ \"asn\": \"{}\", \"SKI\": \"{}\", \
-                    \"routerPublicKey\": \"{}\", \"ta\": \"{}\" }}",
-                    key.asn,
-                    key.key_identifier,
-                    key.key_info,
-                    info.tal_name().unwrap_or("N/A"),
+                target.member_str(
+                    "generatedTime", format_iso_date(metrics.time)
                 );
-                target.flush_buf().await;
-            }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
+            });
 
-        // ASPAs
-        if self.aspas {
-            let mut first = true;
-            for (aspa, info) in self.aspas(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target,
-                        ",\
-                        \n  \"aspas\": ["
-                    );    
-                }
-                else {
-                    writeln!(target, ",")
-                }
-
-                write!(target,
-                    "    {{ \"customer\": \"{}\", \"providers\": [",
-                    aspa.customer
-                );
-
-                let mut first_provider = true;
-                for item in aspa.providers.iter() {
-                    if first_provider {
-                        write!(target, "\"{item}\"");
-                        first_provider = false;
+            // Origins
+            if self.route_origins {
+                target.member_array_async("roas", async |target| {
+                    for (origin, info) in self.origins(snapshot) {
+                        target.array_object(|target| {
+                            target.member_str("asn", origin.asn);
+                            target.member_str(
+                                "prefix",
+                                format_args!(
+                                    "{}/{}",
+                                    origin.prefix.addr(),
+                                    origin.prefix.prefix_len()
+                                )
+                            );
+                            target.member_raw(
+                                "maxLength", origin.prefix.resolved_max_len()
+                            );
+                            target.member_str(
+                                "ta",
+                                info.tal_name().unwrap_or("N/A")
+                            );
+                        });
+                        target.flush_buf().await
                     }
-                    else {
-                        write!(target, ", \"{item}\"");
+                }).await
+            }
+
+            // Router keys
+            if self.router_keys {
+                target.member_array_async("routerKeys", async |target| {
+                    for (key, info) in self.router_keys(snapshot) {
+                        target.array_object(|target| {
+                            target.member_str("asn", key.asn);
+                            target.member_str("SKI", key.key_identifier);
+                            target.member_str(
+                                "routerPublicKey", &key.key_info
+                            );
+                            target.member_str(
+                                "ta",
+                                info.tal_name().unwrap_or("N/A")
+                            );
+                        });
+                        target.flush_buf().await
                     }
-                }
-
-                write!(
-                    target,
-                    "], \"ta\": \"{}\" }}", info.tal_name().unwrap_or("N/A")
-                );
-                target.flush_buf().await;
+                }).await;
             }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
 
-        writeln!(target, "\n}}");
+            // ASPAs
+            if self.aspas {
+                target.member_array_async("aspas", async |target| {
+                    for (aspa, info) in self.aspas(snapshot) {
+                        target.array_object(|target| {
+                            target.member_str("customer", aspa.customer);
+                            target.member_array("providers", |target| {
+                                for item in aspa.providers.iter() {
+                                    target.array_str(item);
+                                }
+                            });
+                            target.member_str(
+                                "ta",
+                                info.tal_name().unwrap_or("N/A")
+                            );
+                        });
+                        target.flush_buf().await
+                    }
+                }).await;
+            }
+        }).await
     }
 
     async fn extended_json(
         self, snapshot: &PayloadSnapshot, metrics: &Metrics,
-        mut target: &mut WriteBuffer,
+        target: WriteBuffer,
     ) {
-        // Header
-        write!(target,
-            "{{\
-            \n  \"metadata\": {{\
-            \n    \"generated\": {},\
-            \n    \"generatedTime\": \"{}\"\
-            \n  }}",
-            metrics.time.timestamp(),
-            format_iso_date(metrics.time)
-        );
+        JsonBuilder::stream(target, async move |target| {
+            // Header
+            target.member_object("metadata", |target| {
+                target.member_raw(
+                    "generated", metrics.time.timestamp()
+                );
+                target.member_str(
+                    "generatedTime", format_iso_date(metrics.time)
+                );
+            });
 
-        // Route origins
-        if self.route_origins {
-            let mut first = true;
+            // Origins
+            if self.route_origins {
+                target.member_array_async("roas", async |target| {
+                    for (origin, info) in self.origins(snapshot) {
+                        target.array_object_async(async |target| {
+                            target.member_str("asn", origin.asn);
+                            target.member_str(
+                                "prefix",
+                                format_args!(
+                                    "{}/{}",
+                                    origin.prefix.addr(),
+                                    origin.prefix.prefix_len()
+                                )
+                            );
+                            target.member_raw(
+                                "maxLength", origin.prefix.resolved_max_len()
+                            );
+                            Self::extended_json_payload_source(
+                                info, "roa", target
+                            ).await;
+                        }).await;
+                        target.flush_buf().await
+                    }
+                }).await
+            }
+
+            // Router keys
+            if self.router_keys {
+                target.member_array_async("routerKeys", async |target| {
+                    for (key, info) in self.router_keys(snapshot) {
+                        target.array_object_async(async |target| {
+                            target.member_str("asn", key.asn);
+                            target.member_str("SKI", key.key_identifier);
+                            target.member_str(
+                                "routerPublicKey", &key.key_info
+                            );
+                            Self::extended_json_payload_source(
+                                info, "cer", target
+                            ).await;
+                        }).await;
+                        target.flush_buf().await
+                    }
+                }).await;
+            }
+
+            // ASPAs
+            if self.aspas {
+                target.member_array_async("aspas", async |target| {
+                    for (aspa, info) in self.aspas(snapshot) {
+                        target.array_object_async(async |target| {
+                            target.member_str("customer", aspa.customer);
+                            target.member_array("providers", |target| {
+                                for item in aspa.providers.iter() {
+                                    target.array_str(item);
+                                }
+                            });
+                            Self::extended_json_payload_source(
+                                info, "aspa", target
+                            ).await;
+                        }).await;
+                        target.flush_buf().await
+                    }
+                }).await;
+            }
+        }).await
+    }
+
+    async fn extended_json_payload_source(
+        info: &PayloadInfo, rpki_type: &str, target: &mut JsonBuilder<'_>
+    ) {
+        target.member_array_async("source", async |target| {
+            for item in info {
+                if let Some(roa) = item.publish_info() {
+                    target.array_object(|target| {
+                        target.member_str("type", rpki_type);
+                        match roa.uri.as_ref() {
+                            Some(uri) => target.member_str("uri", uri),
+                            None => target.member_str("uri", "null")
+                        }
+                        target.member_str("tal", roa.tal.name());
+                        target.member_object("validity", |target| {
+                            target.member_str(
+                                "notBefore",
+                                format_iso_date(
+                                    roa.roa_validity.not_before().into()
+                                ),
+                            );
+                            target.member_str(
+                                "notAfter",
+                                format_iso_date(
+                                    roa.roa_validity.not_after().into()
+                                )
+                            );
+                        });
+                        target.member_object("chainValidity", |target| {
+                            target.member_str(
+                                "notBefore",
+                                format_iso_date(
+                                    roa.chain_validity.not_before().into()
+                                )
+                            );
+                            target.member_str(
+                                "notAfter",
+                                format_iso_date(
+                                    roa.chain_validity.not_after().into()
+                                )
+                            );
+                        });
+                        target.member_str(
+                            "stale", format_iso_date(roa.point_stale.into())
+                        );
+                    });
+                }
+                if let Some(exc) = item.exception_info() {
+                    target.array_object(|target| {
+                        target.member_str("type", "exception");
+                        match exc.path.as_ref() {
+                            Some(path) => {
+                                target.member_str("path", path.display())
+                            }
+                            None => target.member_str("path", "null"),
+                        }
+                        if let Some(comment) = exc.comment.as_ref() {
+                            target.member_str("comment", comment);
+                        }
+                    })
+                }
+                target.flush_buf().await
+            }
+        }).await
+    }
+
+    async fn slurm(self, snapshot: &PayloadSnapshot, target: WriteBuffer) {
+        JsonBuilder::stream(target, async move |target| {
+            target.member_raw("slurmVersion", 1);
+            target.member_object("validationOutputFilters", |target| {
+                target.member_array("prefixFilters", |_| { });
+                target.member_array("bgpsecFilters", |_| { });
+            });
+            target.member_object_async(
+                "locallyAddedAssertions",
+                async |target| {
+                    self.slurm_route_origins(snapshot, target).await;
+                    self.slurm_router_keys(snapshot, target).await;
+                }
+            ).await;
+        }).await
+    }
+
+    async fn slurm2(self, snapshot: &PayloadSnapshot, target: WriteBuffer) {
+        JsonBuilder::stream(target, async move |target| {
+            target.member_raw("slurmVersion", 2);
+            target.member_object("validationOutputFilters", |target| {
+                target.member_array("prefixFilters", |_| { });
+                target.member_array("bgpsecFilters", |_| { });
+                target.member_array("aspaFilters", |_| { });
+            });
+            target.member_object_async(
+                "locallyAddedAssertions",
+                async |target| {
+                    self.slurm_route_origins(snapshot, target).await;
+                    self.slurm_router_keys(snapshot, target).await;
+                    self.slurm_aspas(snapshot, target).await;
+                }
+            ).await;
+        }).await
+    }
+
+    async fn slurm_route_origins(
+        &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
+    ) {
+        target.member_array_async("prefixAssertions", async |target| {
             for (origin, info) in self.origins(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target,
-                        ",\
-                        \n  \"roas\": ["
-                    );    
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                write!(target,
-                    "    {{ \"asn\": \"{}\", \"prefix\": \"{}/{}\", \
-                    \"maxLength\": {}, \"source\": [",
-                    origin.asn,
-                    origin.prefix.addr(), origin.prefix.prefix_len(),
-                    origin.prefix.resolved_max_len(),
-                );
-                Self::extended_json_payload_info(info, "roa", target);
-                write!(target, "] }}");
-                target.flush_buf().await;
-            }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
-
-        // Router keys
-        if self.router_keys {
-            let mut first = true;
-            for (key, info) in self.router_keys(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target, ",\n  \"routerKeys\": [");
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                write!(target,
-                    "    {{ \"asn\": \"{}\", \"SKI\": \"{}\", \
-                    \"routerPublicKey\": \"{}\", \"source\": [",
-                    key.asn,
-                    key.key_identifier,
-                    key.key_info,
-                );
-                Self::extended_json_payload_info(info, "cer", target);
-                write!(target, "] }}");
-                target.flush_buf().await;
-            }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
-
-        // ASPAs
-        if self.aspas {
-            let mut first = true;
-            for (aspa, info) in self.aspas(snapshot) {
-                if first {
-                    first = false;
-                    writeln!(target, ",\n  \"aspas\": [");
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                write!(target,
-                    "    {{ \"customer\": \"{}\", \"providers\": [",
-                    aspa.customer
-                );
-
-                let mut first_provider = true;
-                for item in aspa.providers.iter() {
-                    if first_provider {
-                        write!(target, "\"{item}\"");
-                        first_provider = false;
-                    }
-                    else {
-                        write!(target, ", \"{item}\"");
-                    }
-                }
-
-                write!(target, "], \"source\": [");
-                Self::extended_json_payload_info(info, "aspa", target);
-                write!(target, "] }}");
-                target.flush_buf().await;
-            }
-            if !first {
-                write!(target, "\n  ]");
-            }
-        }
-
-        writeln!(target, "\n}}")
-    }
-
-    fn extended_json_payload_info(
-        info: &PayloadInfo, rpki_type: &str, target: &mut WriteBuffer,
-    ) {
-        let mut first = true;
-        for item in info {
-            if let Some(roa) = item.publish_info() {
-                if !first {
-                    write!(target, ", ");
-                }
-                else {
-                    first = false;
-                }
-                write!(target,
-                    " {{ \"type\": \"{rpki_type}\", \"uri\": ",
-                );
-                match roa.uri.as_ref() {
-                    Some(uri) => write!(target, "\"{uri}\""),
-                    None => write!(target, "null")
-                }
-
-                write!(target,
-                    ", \"tal\": \"{}\", \
-                    \"validity\": {{ \"notBefore\": \"{}\", \
-                    \"notAfter\": \"{}\" }}, \
-                    \"chainValidity\": {{ \"notBefore\": \"{}\", \
-                    \"notAfter\": \"{}\" }}, \
-                    \"stale\": \"{}\" \
-                    }}",
-                    json_str(roa.tal.name()),
-                    format_iso_date(roa.roa_validity.not_before().into()),
-                    format_iso_date(roa.roa_validity.not_after().into()),
-                    format_iso_date(roa.chain_validity.not_before().into()),
-                    format_iso_date(roa.chain_validity.not_after().into()),
-                    format_iso_date(roa.point_stale.into()),
-                );
-            }
-            if let Some(exc) = item.exception_info() {
-                if !first {
-                    write!(target, ", ");
-                }
-                else {
-                    first = false;
-                }
-                write!(target, " {{ \"type\": \"exception\", \"path\": ");
-                match exc.path.as_ref() {
-                    Some(path) => {
-                        write!(target, "\"{}\"", json_str(path.display()))
-                    }
-                    None => write!(target, "null"),
-                }
-                if let Some(comment) = exc.comment.as_ref() {
-                    write!(
-                        target, ", \"comment\": \"{}\"", json_str(comment)
-                    )
-                }
-                write!(target, " }}");
-            }
-        }
-    }
-
-    async fn slurm(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
-    ) {
-        writeln!(target,
-            "{{\
-            \n  \"slurmVersion\": 1,\
-            \n  \"validationOutputFilters\": {{\
-            \n    \"prefixFilters\": [ ],\
-            \n    \"bgpsecFilters\": [ ]\
-            \n  }},\
-            \n  \"locallyAddedAssertions\": {{"
-        );
-
-        self.slurm_base(snapshot, target).await;
-        writeln!(target, "\n    ]");
-
-        writeln!(target,
-           "  }}\
-            \n}}"
-        )
-    }
-
-    async fn slurm_base(
-        &self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
-    ) {
-        writeln!(target, "    \"prefixAssertions\": [");
-        if self.route_origins {
-            let mut first = true;
-            for (origin, info) in self.origins(snapshot) {
-                if first {
-                    first = false;
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                writeln!(target,
-                    "      {{\
-                    \n        \"asn\": {},\
-                    \n        \"prefix\": \"{}/{}\",",
-                    origin.asn.into_u32(),
-                    origin.prefix.addr(), origin.prefix.prefix_len()
-                );
-                if let Some(max_len) = origin.prefix.max_len() {
-                    writeln!(
-                        target, "        \"maxPrefixLength\": {max_len},"
+                target.array_object(|target| {
+                    target.member_raw("asn", origin.asn.into_u32());
+                    target.member_str(
+                        "prefix",
+                        format_args!(
+                            "{}/{}",
+                            origin.prefix.addr(),
+                            origin.prefix.prefix_len(),
+                        ),
                     );
-                }
-                write!(target,
-                    "        \"comment\": \"{}\"\
-                    \n      }}",
-                    info.tal_name().unwrap_or("N/A")
-                );
+                    if let Some(max_len) = origin.prefix.max_len() {
+                        target.member_raw("maxPrefixLength", max_len);
+                    }
+                    target.member_str(
+                        "comment", info.tal_name().unwrap_or("N/A")
+                    );
+                });
                 target.flush_buf().await;
             }
-        }
-        writeln!(target,
-            "\n    ],"
-        );
-
-        writeln!(target, "    \"bgpsecAssertions\": [");
-        if self.router_keys {
-            let mut first = true;
-            for (key, info) in self.router_keys(snapshot) {
-                if first {
-                    first = false;
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                write!(target,
-                     "      {{\
-                    \n        \"asn\": {},\
-                    \n        \"SKI\": \"{}\",\
-                    \n        \"routerPublicKey\": \"{}\",\
-                    \n        \"comment\": \"{}\"\
-                    \n      }}",
-                    key.asn.into_u32(),
-                    base64::Slurm.display(key.key_identifier.as_slice()),
-                    base64::Slurm.display(key.key_info.as_slice()),
-                    info.tal_name().unwrap_or("N/A")
-                );
-                target.flush_buf().await;
-            }
-        }
+        }).await
     }
 
-    async fn slurm2(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+    async fn slurm_router_keys(
+        &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
     ) {
-        writeln!(target,
-            "{{\
-            \n  \"slurmVersion\": 2,\
-            \n  \"validationOutputFilters\": {{\
-            \n    \"prefixFilters\": [ ],\
-            \n    \"bgpsecFilters\": [ ],\
-            \n    \"aspaFilters\": [ ]\
-            \n  }},\
-            \n  \"locallyAddedAssertions\": {{"
-        );
-
-        self.slurm_base(snapshot, target).await;
-        writeln!(target, "\n    ],");
-
-        writeln!(target, "    \"aspaAssertions\": [");
-        if self.aspas {
-            let mut first = true;
-            for (aspa, info) in self.aspas(snapshot) {
-                if first {
-                    first = false;
-                }
-                else {
-                    writeln!(target, ",");
-                }
-
-                write!(target,
-                    "      {{ \
-                    \n        \"customerAsn\": {}, \
-                    \n        \"providerAsns\": [", aspa.customer.into_u32()
-                );
-
-                let mut first_provider = true;
-                for item in aspa.providers.iter() {
-                    if first_provider {
-                        write!(target, "\n          {}", item.into_u32());
-                        first_provider = false;
-                    }
-                    else {
-                        write!(target, ", \n          {}", item.into_u32());
-                    }
-                }
-                write!(target,
-                    "\n        ],\
-                    \n        \"comment\": \"{}\"\
-                    \n      }}", info.tal_name().unwrap_or("N/A"));
+        target.member_array_async("bgpsecAssertions", async |target| {
+            for (key, info) in self.router_keys(snapshot) {
+                target.array_object(|target| {
+                    target.member_raw("asn", key.asn.into_u32());
+                    target.member_str(
+                        "SKI",
+                        base64::Slurm.display(key.key_identifier.as_slice()),
+                    );
+                    target.member_str(
+                        "routerPublicKey",
+                        base64::Slurm.display(key.key_info.as_slice()),
+                    );
+                    target.member_str(
+                        "comment", info.tal_name().unwrap_or("N/A")
+                    );
+                });
                 target.flush_buf().await;
             }
-        }
-        writeln!(target, "\n    ]");
+        }).await
+    }
 
-        writeln!(target,
-           "  }}\
-            \n}}"
-        )
+    async fn slurm_aspas(
+        &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
+    ) {
+        target.member_array_async("aspaAssertions", async |target| {
+            for (aspa, info) in self.aspas(snapshot) {
+                target.array_object(|target| {
+                    target.member_raw(
+                        "customerAsn", aspa.customer.into_u32()
+                    );
+                    target.member_array("providerAsns", |target| {
+                        for item in aspa.providers.iter() {
+                            target.array_raw(item.into_u32());
+                        }
+                    });
+                    target.member_str(
+                        "comment", info.tal_name().unwrap_or("N/A")
+                    );
+                });
+                target.flush_buf().await;
+            }
+        }).await
     }
 
     async fn openbgpd(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         writeln!(target, "roa-set {{");
         if self.route_origins {
@@ -1048,7 +930,7 @@ impl Output {
     }
 
     async fn bird1(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         if self.route_origins {
             for (origin, _) in self.origins(snapshot) {
@@ -1063,7 +945,7 @@ impl Output {
     }
 
     async fn bird2(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         if self.route_origins {
             for (origin, _) in self.origins(snapshot) {
@@ -1078,7 +960,7 @@ impl Output {
     }
 
     async fn rpsl(
-        self, snapshot: &PayloadSnapshot, mut target: &mut WriteBuffer,
+        self, snapshot: &PayloadSnapshot, target: &mut WriteBuffer,
     ) {
         const TIME_ITEMS: &[Item<'static>] = &[
             Item::Numeric(Numeric::Year, Pad::Zero),
@@ -1120,10 +1002,12 @@ impl Output {
     fn summary(
         self, metrics: &Metrics, mut target: &mut WriteBuffer,
     ) {
+        // Panic: only an error returned by the closure is returned which it
+        //        never does.
         metrics.produce_summary(move |args| {
             writeln!(&mut target, "{args}");
             Ok(())
-        });
+        }).unwrap();
     }
 
 }
@@ -1154,14 +1038,12 @@ impl error::Error for QueryError { }
 #[cfg(test)]
 mod test {
     use std::fs;
-    use std::io::{BufWriter, Write};
     use std::path::PathBuf;
     use chrono::DateTime;
     use rpki::crypto::KeyIdentifier;
     use rpki::repository::x509::Time;
     use rpki::resources::MaxLenPrefix;
     use rpki::rtr::pdu::{ProviderAsns, RouterKeyInfo};
-    use tokio::runtime::Runtime;
     use crate::slurm::ExceptionInfo;
     use super::*;
 

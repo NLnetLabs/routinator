@@ -67,7 +67,7 @@ impl WriteBuffer {
     fn take_frame(&self) -> Option<Vec<u8>> {
         let mut buf = self.borrow_buf();
         if buf.len() >= self.frame_size {
-            Some(mem::replace(&mut buf, Vec::new()))
+            Some(mem::take(&mut buf))
         }
         else {
             None
@@ -75,7 +75,7 @@ impl WriteBuffer {
     }
 
     fn take(&self) -> Vec<u8> {
-        mem::replace(&mut self.borrow_buf(), Vec::new())
+        mem::take(&mut self.borrow_buf())
     }
 
     fn write_all(&self, target: &mut impl io::Write) -> Result<(), io::Error> {
@@ -134,8 +134,8 @@ pub fn stream_buffered<F, Fut>(
     op: F
 ) -> impl Stream<Item = Vec<u8>>
 where
-    F: FnOnce(WriteBuffer) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = ()> + Send + Sync + 'static
+    F: FnOnce(WriteBuffer) -> Fut + Send + Sync,
+    Fut: Future<Output = ()> + Send + Sync,
 {
     let buf = WriteBuffer::new();
     let fut_buf = buf.clone();

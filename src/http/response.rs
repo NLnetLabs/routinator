@@ -4,7 +4,7 @@ use std::fmt;
 use std::convert::Infallible;
 use std::future::Future;
 use chrono::{DateTime, Utc};
-use futures::stream::StreamExt;
+use futures::stream::{Stream, StreamExt};
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
 use http_body_util::combinators::BoxBody;
 use hyper::body::{Body, Bytes, Frame};
@@ -242,18 +242,24 @@ impl ResponseBuilder {
         self.finalize(Empty::new())
     }
 
+    pub fn stream(
+        self, stream: impl Stream<Item = Vec<u8>> + Send + Sync + 'static
+    ) -> Response {
+        self.finalize(
+            StreamBody::new(
+                stream.map(|item| {
+                    Ok(Frame::data(item.into()))
+                })
+            )
+        )
+    }
+
     pub fn stream_buffered<F, Fut>(self, op: F) -> Response
     where
         F: FnOnce(WriteBuffer) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + Sync + 'static
     {
-        self.finalize(
-            StreamBody::new(
-                stream_buffered(op).map(|item| {
-                    Ok(Frame::data(item.into()))
-                })
-            )
-        )
+        self.stream(stream_buffered(op))
     }
 }
 

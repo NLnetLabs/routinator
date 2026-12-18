@@ -9,7 +9,6 @@ use rpki::rtr::server::NotifySender;
 use crate::payload::{PayloadDelta, PayloadSnapshot, SharedHistory};
 use crate::utils::date::format_iso_date;
 use crate::utils::json::JsonBuilder;
-use crate::utils::stream::WriteBuffer;
 use super::request::Request;
 use super::response::{ContentType, Response, ResponseBuilder};
 
@@ -67,7 +66,11 @@ fn handle_delta(
     ResponseBuilder::ok().content_type(
         ContentType::JSON
     ).stream_buffered(move |target| {
-        write_delta(session, from_serial, to_serial, delta, created, target)
+        JsonBuilder::stream(target, async move |target| {
+            delta_json(
+                target, session, from_serial, to_serial, delta, created
+            ).await
+        })
     })
 }
 
@@ -78,7 +81,11 @@ fn handle_reset(
     ResponseBuilder::ok().content_type(
         ContentType::JSON
     ).stream_buffered(move |target| {
-        write_snapshot(session, to_serial, snapshot, created, target)
+        JsonBuilder::stream(target, async move |target| {
+            snapshot_json(
+                target, session, to_serial, snapshot, created
+            ).await
+        })
     })
 }
 
@@ -135,178 +142,129 @@ fn need_wait(
 }
 
 
-//------------ write_delta and write_snapshot --------------------------------
+//------------ delta_json ----------------------------------------------------
 
-async fn write_delta(
+async fn delta_json(
+    target: &mut JsonBuilder<'_>,
     session: u64, from_serial: Serial, to_serial: Serial,
     delta: Arc<PayloadDelta>, created: DateTime<Utc>,
-    mut target: WriteBuffer
 ) {
-    write!(target, "\
-        {{\
-        \n  \"reset\": false,\
-        \n  \"session\": \"{}\",\
-        \n  \"serial\": {},\
-        \n  \"fromSerial\": {},\
-        \n  \"generated\": {},\
-        \n  \"generatedTime\": \"{}\",\
-        \n  \"announced\": [",
-        session, to_serial, from_serial,
-        created.timestamp(), format_iso_date(created),
-    );
+    target.member_raw("reset", "false");
+    target.member_str("session", session);
+    target.member_raw("serial", to_serial);
+    target.member_raw("fromSerial", from_serial);
+    target.member_raw("generated", created.timestamp());
+    target.member_str("generatedTime", format_iso_date(created));
+    target.member_array_async("announced", async |target| {
+        for origin in delta.announced_origins() {
+            origin_json(target, origin);
+            target.flush_buf().await;
+        }
+        for key in delta.announced_router_keys() {
+            router_key_json(target, key);
+            target.flush_buf().await;
+        }
+        for aspa in delta.announced_aspas() {
+            aspa_json(target, aspa);
+            target.flush_buf().await;
+        }
+    }).await;
+    target.member_array_async("withdrawn", async |target| {
+        for origin in delta.withdrawn_origins() {
+            origin_json(target, origin);
+            target.flush_buf().await;
+        }
+        for key in delta.withdrawn_router_keys() {
+            router_key_json(target, key);
+            target.flush_buf().await;
+        }
+        for aspa in delta.withdrawn_aspas() {
+            aspa_json(target, aspa);
+            target.flush_buf().await;
+        }
+    }).await;
 
-    let mut first = true;
-
-    for origin in delta.announced_origins() {
-        append_delimiter(&mut first, &mut target);
-        append_origin(origin, &mut target).await;
-    }
-
-    for key in delta.announced_router_keys() {
-        append_delimiter(&mut first, &mut target);
-        append_router_key(key, &mut target).await;
-    }
-
-    for aspa in delta.announced_aspas() {
-        append_delimiter(&mut first, &mut target);
-        append_aspa(aspa, &mut target).await;
-    }
-
-    write!(target, "\
-        \n  ],\
-        \n  \"withdrawn\": [",
-    );
-
-    let mut first = true;
-
-    for origin in delta.withdrawn_origins() {
-        append_delimiter(&mut first, &mut target);
-        append_origin(origin, &mut target).await;
-    }
-
-    for key in delta.withdrawn_router_keys() {
-        append_delimiter(&mut first, &mut target);
-        append_router_key(key, &mut target).await;
-    }
-
-    for aspa in delta.withdrawn_aspas() {
-        append_delimiter(&mut first, &mut target);
-        append_aspa(aspa, &mut target).await;
-    }
-
-    write!(target, "\n  ]\n}}\n");
+    let _ = delta;
 }
 
 
-async fn write_snapshot(
+
+//------------ snapshot_json -------------------------------------------------
+
+async fn snapshot_json(
+    target: &mut JsonBuilder<'_>,
     session: u64,
     to_serial: Serial,
     snapshot: Arc<PayloadSnapshot>,
     created: DateTime<Utc>,
-    mut target: WriteBuffer,
 ) {
-    write!(target, "\
-        {{\
-        \n  \"reset\": true,\
-        \n  \"session\": \"{}\",\
-        \n  \"serial\": {},\
-        \n  \"generated\": {},\
-        \n  \"generatedTime\": \"{}\",\
-        \n  \"announced\": [",
-        session, to_serial,
-        created.timestamp(), format_iso_date(created),
-    );
-
-    let mut first = true;
-
-    for (origin, _) in snapshot.origins() {
-        append_delimiter(&mut first, &mut target);
-        append_origin(origin, &mut target).await;
-    }
-
-    for (key, _) in snapshot.router_keys() {
-        append_delimiter(&mut first, &mut target);
-        append_router_key(key, &mut target).await;
-    }
-
-    for (aspa, _) in snapshot.aspas() {
-        append_delimiter(&mut first, &mut target);
-        append_aspa(aspa, &mut target).await;
-    }
-
-    write!(target, "\n  ]\n}}\n");
-
-}
-
-
-fn append_delimiter(
-    first: &mut bool, target: &mut WriteBuffer,
-) {
-    if *first {
-        *first = false;
-    }
-    else {
-        write!(target, ",");
-    }
-}
-
-
-async fn append_origin(
-    origin: RouteOrigin, target: &mut WriteBuffer,
-) {
-    write!(target, "\
-        \n    {{\
-        \n        \"type\": \"routeOrigin\",\
-        \n        \"asn\": \"{}\",\
-        \n        \"prefix\": \"{}/{}\",\
-        \n        \"maxLength\": {}\
-        \n    }}",
-        origin.asn,
-        origin.prefix.addr(), origin.prefix.prefix_len(),
-        origin.prefix.resolved_max_len()
-    );
-    target.flush_buf().await
-}
-
-async fn append_router_key(
-    key: &RouterKey, target: &mut WriteBuffer,
-) {
-    write!(target, "\
-        \n    {{\
-        \n        \"type\": \"routerKey\",\
-        \n        \"keyIdentifier\": \"{}\",\
-        \n        \"asn\": \"{}\",\
-        \n        \"keyInfo\": \"{}\"
-        \n    }}",
-        key.key_identifier,
-        key.asn,
-        key.key_info,
-    );
-    target.flush_buf().await
-}
-
-async fn append_aspa(
-    aspa: &Aspa, target: &mut WriteBuffer,
-) {
-    write!(target, "\
-        \n  {{\
-        \n      \"type\": \"aspa\",
-        \n      \"customerAsn\": \"{}\",\
-        \n      \"providerAsns\": [",
-        aspa.customer,
-    );
-    let mut first_aspa = true;
-    for asn in aspa.providers.iter() {
-        if first_aspa {
-            write!(target, "\"{asn}\"");
-            first_aspa = false
+    target.member_raw("reset", "true");
+    target.member_str("session", session);
+    target.member_raw("serial", to_serial);
+    target.member_raw("generated", created.timestamp());
+    target.member_str("generatedTime", format_iso_date(created));
+    target.member_array_async("announced", async |target| {
+        for (origin, _) in snapshot.origins() {
+            origin_json(target, origin);
+            target.flush_buf().await;
         }
-        else {
-            write!(target, ", \"{asn}\"");
+        for (key, _) in snapshot.router_keys() {
+            router_key_json(target, key);
+            target.flush_buf().await;
         }
-    }
-    write!(target, "]\n\n    }}");
-    target.flush_buf().await
+        for (aspa, _) in snapshot.aspas() {
+            aspa_json(target, aspa);
+            target.flush_buf().await;
+        }
+    }).await;
+}
+
+
+//------------ JSON for payload items ----------------------------------------
+
+fn origin_json(
+    target: &mut JsonBuilder<'_>,
+    origin: RouteOrigin,
+) {
+    target.array_object(|target| {
+        target.member_str("type", "routeOrigin");
+        target.member_str("asn", origin.asn);
+        target.member_str(
+            "prefix",
+            format_args!(
+                "{}/{}",
+                origin.prefix.addr(), origin.prefix.prefix_len()
+            )
+        );
+        target.member_raw("maxLength", origin.prefix.resolved_max_len());
+    })
+}
+
+fn router_key_json(
+    target: &mut JsonBuilder<'_>,
+    key: &RouterKey,
+) {
+    target.array_object(|target| {
+        target.member_str("type", "routerKey");
+        target.member_str("keyIdentifier", key.key_identifier);
+        target.member_str("asn", key.asn);
+        target.member_str("keyInfo", &key.key_info);
+    })
+}
+
+fn aspa_json(
+    target: &mut JsonBuilder<'_>,
+    aspa: &Aspa,
+) {
+    target.array_object(|target| {
+        target.member_str("type", "aspa");
+        target.member_str("customerAsn", aspa.customer);
+        target.member_array("providerAsns", |target| {
+            for asn in aspa.providers.iter() {
+                target.array_str(asn);
+            }
+        })
+    })
 }
 
 

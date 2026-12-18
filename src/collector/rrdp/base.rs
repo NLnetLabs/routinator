@@ -234,34 +234,29 @@ impl Collector {
                         builder.array_object(|builder| {
                             builder.member_str(
                                 "path", value
-                            )?;
-                            builder.member_str("type", "rrdp")?;
+                            );
+                            builder.member_str("type", "rrdp");
                             builder.member_str(
                                 "rpkiNotify",
                                 key
-                            )?;
+                            );
 
                             if let Some(state) = states.get(key) {
-                                builder.member_raw("serial", state.serial)?;
-                                builder.member_str("session", state.session)?;
+                                builder.member_raw("serial", state.serial);
+                                builder.member_str("session", state.session);
                                 if let Some(updated) = state.updated() {
                                     builder.member_str(
                                         "updated",
                                         updated.to_rfc3339()
-                                    )?;
+                                    );
                                 }
                             }
-
-                            Ok(())
-                        })?
+                        })
                     }
                     builder.array_object(|builder| {
-                        builder.member_str("path", "rsync")?;
-                        builder.member_str("type", "rsync")?;
-                        Ok(())
-                    })?;
-
-                    Ok(())
+                        builder.member_str("path", "rsync");
+                        builder.member_str("type", "rsync");
+                    });
                 })
             })
         ) {

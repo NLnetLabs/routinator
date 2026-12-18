@@ -420,19 +420,17 @@ impl Store {
                         builder.array_object(|builder| {
                             builder.member_str(
                                 "path", value
-                            )?;
-                            builder.member_str("type", "rrdp")?;
+                            );
+                            builder.member_str("type", "rrdp");
                             builder.member_str(
                                 "rpkiNotify",
                                 key
-                            )?;
-                            Ok(())
-                        })?;
+                            );
+                        });
                     }
                     builder.array_object(|builder| {
-                        builder.member_str("path", "rsync")?;
-                        builder.member_str("type", "rsync")?;
-                        Ok(())
+                        builder.member_str("path", "rsync");
+                        builder.member_str("type", "rsync");
                     })
                 })
             })
