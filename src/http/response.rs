@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::convert::Infallible;
+use std::future::Future;
 use chrono::{DateTime, Utc};
 use futures::stream::{Stream, StreamExt};
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
@@ -11,6 +12,7 @@ use hyper::StatusCode;
 use hyper::http::response::Builder;
 use crate::utils::date::{parse_http_date, format_http_date};
 use crate::utils::json::JsonBuilder;
+use crate::utils::stream::{WriteBuffer, stream_buffered};
 use super::request::Request;
 
 
@@ -59,7 +61,9 @@ impl Response {
     }
 
     // Returns a Unsupported Media Type response.
-    pub fn unsupported_media_type(api: bool, message: impl fmt::Display) -> Self {
+    pub fn unsupported_media_type(
+        api: bool, message: impl fmt::Display
+    ) -> Self {
         Self::error(api, StatusCode::UNSUPPORTED_MEDIA_TYPE, message)
     }
 
@@ -88,7 +92,7 @@ impl Response {
                 ContentType::JSON
             ).body(
                 JsonBuilder::build(|json| {
-                    json.member_str("error", message);
+                    json.member_str("error", message)
                 })
             )
         }
@@ -238,22 +242,31 @@ impl ResponseBuilder {
         self.finalize(Empty::new())
     }
 
-    pub fn stream<S>(self, body: S) -> Response
-    where
-        S: Stream<Item = Bytes> + Send + Sync + 'static
-    {
+    pub fn stream(
+        self, stream: impl Stream<Item = Vec<u8>> + Send + Sync + 'static
+    ) -> Response {
         self.finalize(
-            StreamBody::new(body.map(|item| {
-                Ok(Frame::data(item))
-            }))
+            StreamBody::new(
+                stream.map(|item| {
+                    Ok(Frame::data(item.into()))
+                })
+            )
         )
+    }
+
+    pub fn stream_buffered<F, Fut>(self, op: F) -> Response
+    where
+        F: FnOnce(WriteBuffer) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + Sync + 'static
+    {
+        self.stream(stream_buffered(op))
     }
 }
 
 
 //------------ ContentType ---------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentType(&'static [u8]);
 
 impl ContentType {

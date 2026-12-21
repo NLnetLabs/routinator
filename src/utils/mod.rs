@@ -10,6 +10,7 @@ pub mod json;
 pub mod log;
 pub mod net;
 pub mod str;
+pub mod stream;
 pub mod sync;
 pub mod tls;
 pub mod uri;

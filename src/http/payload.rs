@@ -1,6 +1,5 @@
 //! Handles endpoints related to output of payload sets.
 
-use futures::stream;
 use crate::config::Config;
 use crate::output::{Output, OutputFormat};
 use crate::payload::SharedHistory;
@@ -74,9 +73,9 @@ impl State {
             Ok(res.empty())
         }
         else {
-            Ok(res.stream(
-                stream::iter(output.stream(snapshot, metrics, format))
-            ))
+            Ok(res.stream_buffered(move |target| {
+                output.write_buffered(snapshot, metrics, format, target)
+            }))
         }
     }
 }

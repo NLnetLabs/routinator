@@ -414,7 +414,7 @@ impl Store {
         let path = repos.base_dir().join("repositories.json");
         fatal::write_file(
             &path, 
-            JsonBuilder::build(|builder| {
+            &JsonBuilder::build(|builder| {
                 builder.member_array("repositories", |builder| {
                     for (key, value) in repos.rrdp_uris() {
                         builder.array_object(|builder| {
@@ -426,14 +426,14 @@ impl Store {
                                 "rpkiNotify",
                                 key
                             );
-                        })
+                        });
                     }
                     builder.array_object(|builder| {
                         builder.member_str("path", "rsync");
                         builder.member_str("type", "rsync");
-                    });
+                    })
                 })
-            }).as_bytes()
+            })
         )
     }
 }
