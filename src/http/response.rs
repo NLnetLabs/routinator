@@ -266,7 +266,7 @@ impl ResponseBuilder {
 
 //------------ ContentType ---------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentType(&'static [u8]);
 
 impl ContentType {

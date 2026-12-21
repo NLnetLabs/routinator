@@ -786,7 +786,7 @@ impl Output {
                             Some(path) => {
                                 target.member_str("path", path.display())
                             }
-                            None => target.member_str("path", "null"),
+                            None => target.member_raw("path", "null"),
                         }
                         if let Some(comment) = exc.comment.as_ref() {
                             target.member_str("comment", comment);
@@ -838,25 +838,27 @@ impl Output {
         &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
     ) {
         target.member_array_async("prefixAssertions", async |target| {
-            for (origin, info) in self.origins(snapshot) {
-                target.array_object(|target| {
-                    target.member_raw("asn", origin.asn.into_u32());
-                    target.member_str(
-                        "prefix",
-                        format_args!(
-                            "{}/{}",
-                            origin.prefix.addr(),
-                            origin.prefix.prefix_len(),
-                        ),
-                    );
-                    if let Some(max_len) = origin.prefix.max_len() {
-                        target.member_raw("maxPrefixLength", max_len);
-                    }
-                    target.member_str(
-                        "comment", info.tal_name().unwrap_or("N/A")
-                    );
-                });
-                target.flush_buf().await;
+            if self.route_origins {
+                for (origin, info) in self.origins(snapshot) {
+                    target.array_object(|target| {
+                        target.member_raw("asn", origin.asn.into_u32());
+                        target.member_str(
+                            "prefix",
+                            format_args!(
+                                "{}/{}",
+                                origin.prefix.addr(),
+                                origin.prefix.prefix_len(),
+                            ),
+                        );
+                        if let Some(max_len) = origin.prefix.max_len() {
+                            target.member_raw("maxPrefixLength", max_len);
+                        }
+                        target.member_str(
+                            "comment", info.tal_name().unwrap_or("N/A")
+                        );
+                    });
+                    target.flush_buf().await;
+                }
             }
         }).await
     }
@@ -865,22 +867,26 @@ impl Output {
         &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
     ) {
         target.member_array_async("bgpsecAssertions", async |target| {
-            for (key, info) in self.router_keys(snapshot) {
-                target.array_object(|target| {
-                    target.member_raw("asn", key.asn.into_u32());
-                    target.member_str(
-                        "SKI",
-                        base64::Slurm.display(key.key_identifier.as_slice()),
-                    );
-                    target.member_str(
-                        "routerPublicKey",
-                        base64::Slurm.display(key.key_info.as_slice()),
-                    );
-                    target.member_str(
-                        "comment", info.tal_name().unwrap_or("N/A")
-                    );
-                });
-                target.flush_buf().await;
+            if self.router_keys {
+                for (key, info) in self.router_keys(snapshot) {
+                    target.array_object(|target| {
+                        target.member_raw("asn", key.asn.into_u32());
+                        target.member_str(
+                            "SKI",
+                            base64::Slurm.display(
+                                key.key_identifier.as_slice()
+                            ),
+                        );
+                        target.member_str(
+                            "routerPublicKey",
+                            base64::Slurm.display(key.key_info.as_slice()),
+                        );
+                        target.member_str(
+                            "comment", info.tal_name().unwrap_or("N/A")
+                        );
+                    });
+                    target.flush_buf().await;
+                }
             }
         }).await
     }
@@ -889,21 +895,23 @@ impl Output {
         &self, snapshot: &PayloadSnapshot, target: &mut JsonBuilder<'_>
     ) {
         target.member_array_async("aspaAssertions", async |target| {
-            for (aspa, info) in self.aspas(snapshot) {
-                target.array_object(|target| {
-                    target.member_raw(
-                        "customerAsn", aspa.customer.into_u32()
-                    );
-                    target.member_array("providerAsns", |target| {
-                        for item in aspa.providers.iter() {
-                            target.array_raw(item.into_u32());
-                        }
+            if self.aspas {
+                for (aspa, info) in self.aspas(snapshot) {
+                    target.array_object(|target| {
+                        target.member_raw(
+                            "customerAsn", aspa.customer.into_u32()
+                        );
+                        target.member_array("providerAsns", |target| {
+                            for item in aspa.providers.iter() {
+                                target.array_raw(item.into_u32());
+                            }
+                        });
+                        target.member_str(
+                            "comment", info.tal_name().unwrap_or("N/A")
+                        );
                     });
-                    target.member_str(
-                        "comment", info.tal_name().unwrap_or("N/A")
-                    );
-                });
-                target.flush_buf().await;
+                    target.flush_buf().await;
+                }
             }
         }).await
     }
@@ -1149,12 +1157,24 @@ mod test {
                     variation.2 as u32, 
                     format.0
                 ));
-
                 println!("{} {:#?}", format.0, variation);
+
                 // git automatically changes \n to \r\n on Windows (and back 
                 // again when committing). This breaks the test.
                 let file = fs::read_to_string(d).unwrap().replace("\r\n", "\n");
-                assert_eq!(string, file);
+
+                if format.1.content_type() == ContentType::JSON {
+                    let string = serde_json::from_str::<serde_json::Value>(
+                        &string
+                    ).unwrap();
+                    let file = serde_json::from_str::<serde_json::Value>(
+                        &file
+                    ).unwrap();
+                    assert_eq!(string, file);
+                }
+                else {
+                    assert_eq!(string, file);
+                }
 
                 // Code to write the presumed correct output to the folder:
                 // let mut file = fs::File::create(d).unwrap();

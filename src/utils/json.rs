@@ -161,7 +161,7 @@ impl<'a> JsonBuilder<'a> {
 
     fn append_indent(&mut self) {
         for _ in 0..self.indent {
-            self.target.write_str("   ");
+            self.target.write_str("  ");
         }
     }
 }
